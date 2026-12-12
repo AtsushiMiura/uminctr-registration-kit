@@ -71,3 +71,63 @@ test('confirmation rejects lost numbering and swapped language values',()=>{
   const group={heading:p.fields[0].heading,section:p.fields[0].section,paragraphs:[{text:'日本語 第一条件 第二条件',rows:[]},{text:'英語 1. First 2. Second',rows:[]}]};
   assert(confirmationIssues(p,{groups:[group]}).some(i=>i.name==='incj'));
 });
+
+test('new sessions reject existing, populated and out-of-scope basic forms',async()=>{
+ const page=input('basic');
+ const base=catalog.origin+catalog.practicePath;
+ let file='ctr_ins_f1.cgi';
+ const tab={url:async()=>base+file,playwright:{evaluate:async()=>page}};
+ const config={scientificTitle:page.identity.scientificTitle,newBasic:true};
+ const fresh=createSession(tab,config);
+ await assert.rejects(fresh.inspect());
+ const saved=page.identity;
+ page.identity={};
+ assert.equal((await fresh.inspect()).form,'basic');
+ page.fields[0].value='既存の架空値';
+ await assert.rejects(fresh.inspect());
+ page.fields[0].value='';
+ page.identity=saved;
+ file='ctr_up_rec_f1.cgi';
+ await assert.rejects(fresh.inspect());
+ const resume=createSession(tab,saved);
+ assert.equal((await resume.inspect()).form,'basic');
+ file='ctr_up_reg_f1.cgi';
+ await assert.rejects(resume.inspect());
+ file='ctr_up_rec_f2.cgi';
+ await assert.rejects(resume.inspect());
+ assert.throws(()=>createSession(tab,{...saved,baseUrl:catalog.origin+'/cgi-bin/ctr/'}));
+});
+
+test('duplicate logical fields and flattened lines stop validation',()=>{
+ const page=input('design');
+ page.fields.push({...page.fields[0]});
+ assert.ok(planPatch(page,'design',{}).issues.some(i=>i.code==='duplicate_field'));
+ const f=page.fields.find(f=>f.name==='incj');
+ f.value='1. A\n2. B';
+ const paragraph={text:'日本語 1. A 2. B', rawText:'日本語\n1. A 2. B'};
+ const actual={groups:[{section:f.section,heading:f.heading,paragraphs:[paragraph]}]};
+ assert.ok(confirmationIssues({fields:[f]},actual).length);
+ paragraph.rawText='日本語\r\n1. A\r\n2. B';
+ assert.deepEqual(confirmationIssues({fields:[f]},actual),[]);
+});
+
+test('an individual form action requires the expected POST destination',async()=>{
+ const page=input('progress');
+ const url=catalog.origin+catalog.practicePath+'ctr_up_rec_f6.cgi';
+ const button={label:'確認画面へ',action:url,method:'get',overridden:false};
+ page.buttons=[button];
+ let clicks=0;
+ const tab={url:async()=>url,playwright:{evaluate:async()=>page,
+   getByRole:()=>({count:async()=>1,click:async()=>{clicks++;}}),
+   expectNavigation:async fn=>{await fn();throw Error('test navigation');}}};
+ const session=createSession(tab,page.identity);
+ await session.fill('progress',{});
+ await assert.rejects(session.confirm(),/action/);
+ button.method='post';
+ button.action=url.replace('rec','reg');
+ await assert.rejects(session.confirm(),/action/);
+ assert.equal(clicks,0);
+ button.action=url;
+ await assert.rejects(session.confirm(),/test navigation/);
+ assert.equal(clicks,1);
+});

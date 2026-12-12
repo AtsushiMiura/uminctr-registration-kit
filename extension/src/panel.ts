@@ -41,6 +41,7 @@ const messages: Record<string,string> = {
 };
 const validationMessages: Record<string,string> = {
  wrong_form_or_phase:'想定した入力画面ではありません。',
+ duplicate_field:'同じ名前の入力項目が複数あります。',
  missing_field:'必要な入力欄が見つかりません。',
  structure_changed:'入力欄の構造が想定と異なります。',
  options_changed:'選択肢が想定と異なります。',
