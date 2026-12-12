@@ -18,7 +18,7 @@ export function captureErrors(error:InputRejected):UminError[] {
     const rejected:Patch={};
     for(const field of page.fields) {
       const related=issue.sectionGroup
-        ? field.section===anchor.section && field.heading===anchor.heading
+        ? field.section===anchor.section && field.heading===anchor.heading && (!issue.language || field.language===issue.language)
         : /_(yyyy|mm|dd)$/.test(anchor.name) && field.name.replace(/_(yyyy|mm|dd)$/,'')===anchor.name.replace(/_(yyyy|mm|dd)$/,'');
       if(field===anchor || related)rejected[field.name]=field.value;
     }
