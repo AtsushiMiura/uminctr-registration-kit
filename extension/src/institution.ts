@@ -34,6 +34,7 @@ export async function selectOtherInstitution(port:BrowserPort,target:Target,befo
   if(value==='その他')return before;
   if(value!=='')throw new Stop('institution_conflict');
   const opened:number[]=[];
+  const destination=`${BASE}ctr_estab_list.cgi?par=${kind}`;
   // openerTabId is optional. The injected function independently requires the
   // actual window.opener and its exact trial identity before any selection.
   const onCreated=(tab:chrome.tabs.Tab)=>{if((tab.openerTabId===undefined || tab.openerTabId===target.tabId) && tab.id!==undefined)opened.push(tab.id);};
@@ -47,15 +48,20 @@ export async function selectOtherInstitution(port:BrowserPort,target:Target,befo
       if(opened.length>1)throw new Stop('institution_popup_ambiguous');
       if(!clicked && opened.length===1){
         const popup=await chrome.tabs.get(opened[0]);
-        if(popup.status==='complete'){
-          if((popup.openerTabId!==undefined && popup.openerTabId!==target.tabId) || popup.url!==`${BASE}ctr_estab_list.cgi?par=${kind}`)throw new Stop('institution_popup_ambiguous');
+        // A newly created tab may report "complete" for the initial blank
+        // document. Never inject into it or rely on a pending destination.
+        if(popup.id!==opened[0] || (popup.openerTabId!==undefined && popup.openerTabId!==target.tabId) ||
+           [popup.url,popup.pendingUrl].some(url=>url && url!=='about:blank' && url!==destination))throw new Stop('institution_popup_ambiguous');
+        if(popup.status==='complete' && popup.url===destination && !popup.pendingUrl){
           const current=await port.read();assertTarget(current,target);assertUnchanged(before,current);
           signal.throwIfAborted();
+          if(opened.length!==1)throw new Stop('institution_popup_ambiguous');
+          if(Date.now()>=deadline)break;
           // Mark consumed before clicking. A closed popup may prevent a reply;
           // the authoritative result is the re-read parent field below.
           clicked=true;
           let result:chrome.scripting.InjectionResult<true | 'server_busy'>[] | undefined;
-          try {result=await chrome.scripting.executeScript({target:{tabId:popup.id!},world:'ISOLATED',func:otherInstitutionButton,args:[kind,target.receipt,target.scientificTitle,BASE]});}
+          try {result=await chrome.scripting.executeScript({target:{tabId:popup.id},world:'ISOLATED',func:otherInstitutionButton,args:[kind,target.receipt,target.scientificTitle,BASE]});}
           catch {/* Never retry a selection; verify the parent or stop. */}
           if(result?.some(r=>r.result==='server_busy'))throw new Stop('server_busy');
         }
