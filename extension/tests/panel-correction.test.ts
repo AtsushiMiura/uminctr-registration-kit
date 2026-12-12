@@ -8,7 +8,9 @@ import {dom,docx,input,menu,p,confirmed} from './helpers';
 
 const cases={
  required:'preflight finds four empty management fields and keeps blocking until both pairs are filled',
+ basic:'resume requires a saved value for an empty mandatory basic field even when the draft and panel match',
  menu:'returning to the menu retains both UMIN errors until each correction is verified',
+ stopped:'stopping after a correction is sent marks the save as unknown in every view',
  direct:'a rejected management form identifies the field and stops before save',
 };
 for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
@@ -66,6 +68,10 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
    },
    navigate:async(action:string,{form,expected}:{form:string;expected:Page})=>{
      calls.push(action);
+     if(action==='save' && scenario==='stopped'){
+       get('stop').click();
+       throw new Error('disconnected after dispatch');
+     }
      if(action==='confirm'&&expected.documentId==='returned-input')page=confirmed(expected);
      else if(action==='save')page=confirmed(expected,'saved');
      else if(action==='confirm')page={...structuredClone(expected),documentId:'returned-input',inputErrors};
@@ -77,6 +83,31 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
  const scope=()=>[...doc.querySelectorAll('#form-scope input:checked')].map(e=>e.parentElement!.textContent);
  const keepZip=()=>get('field-w_zip').closest('section')!.querySelector<HTMLInputElement>('input[type=checkbox]')!;
  keepZip().click();
+ if(scenario==='basic'){
+   doc.querySelectorAll<HTMLInputElement>('#form-scope input')[2].click();
+   const title=field(basic,'titlej');
+   title.mandatoryGroup=true;
+   const inspect=async()=>{get('preflight').click();await settle();};
+   await inspect();
+   assert.equal(doc.querySelector('#review input'),null);
+   assert.ok(get('run').disabled);
+   assert.deepEqual(calls,['open','menu'],'stop before opening other forms');
+   assert.match(get('required-check').textContent!,/基本情報.*UMIN.*保存/);
+   assert.match(get('required-count').textContent!,/1件/);
+   get('required-check').querySelector('button')!.click();
+   assert.equal(doc.activeElement,get('field-titlej'));
+   edit('titlej','架空の一般向け試験名');
+   assert.match(get('required-count').textContent!,/1件/);
+   assert.equal(get('next').textContent,'再照合');
+   await inspect();
+   assert.equal(doc.querySelector('#review input'),null,'editing the panel cannot update saved basic information');
+   title.value='架空の一般向け試験名';
+   await inspect();
+   assert.ok(get('required-check').hidden);
+   assert.ok(doc.querySelector('#review input'));
+   assert.ok(calls.every(action=>['open','menu'].includes(action)));
+   return;
+ }
  if(scenario==='required'){
    doc.querySelectorAll<HTMLInputElement>('#form-scope input')[4].click();
    for(const key of ['i_zip','w_zip','irb_orgd','irb_addd'])field(management,key).mandatoryGroup=true;
@@ -225,6 +256,16 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
    get('word-count').click();
    bothErrors();
 
+   // The recovery shortcut must restore the same identity as the mode switch.
+   switchMode('new');get('resume').click();
+   assert.equal(get('mode').value,'resume');
+   page.identity.receipt='T000000002';
+   await check();
+   assert.deepEqual(calls,[],'do not open any form of another draft with the same title');
+   assert.equal(doc.querySelector('#review input'),null);
+   bothErrors();
+   page=menu();
+
    // Only the corrected postal code is present in both the draft and the panel.
    field(management,'i_zip').value='7654321';
    assert.equal(get('field-i_zip').value,'7654321');
@@ -276,6 +317,16 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
  const approve=doc.querySelector<HTMLInputElement>('#review input[type=checkbox]')!;
  assert.ok(approve && !approve.checked);
  approve.click();get('run').click();await settle();
+ if(scenario==='stopped'){
+   assert.deepEqual(calls,['fill','confirm','save']);
+   assert.equal(get('result-management').textContent,'結果不明');
+   assert.match(get('umin-count').textContent!,/保存結果不明/);
+   assert.match(errors.textContent!,/保存結果不明/);
+   assert.doesNotMatch(errors.textContent!,/保存前|保存待ち/);
+   assert.match(get('stop-context').textContent!,/管理情報等.*保存結果不明/);
+   assert.equal(get('run').disabled,true);
+   return;
+ }
  assert.deepEqual(calls,['fill','confirm','save','menu']);
  assert.equal(get('result-management').textContent,'保存確認済み');
  assert.equal(get('input-errors').hidden,true);

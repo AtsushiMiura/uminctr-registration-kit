@@ -1,7 +1,7 @@
 import {sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {type InputRejected,type OperationTarget,type Page,type Patch} from './model';
 import {assertInput,assertTarget,assertUnchanged} from './policy';
-import {personName} from './review';
+import {reviewKey} from './review';
 
 export interface Correction {
   error:InputRejected;
@@ -13,10 +13,6 @@ export function checkCorrection({error}:Correction, page:Page, target:OperationT
   assertTarget(page,target);
   assertInput(page,error.form);
   assertUnchanged(error.page,page);
-}
-
-function group(name:string) {
-  return personName.test(name) ? name[0]+'_person' : name.replace(/_(yyyy|mm|dd)$/,'');
 }
 
 // A rejected page contains unsaved edits. Review against the original draft, but
@@ -31,7 +27,7 @@ export function correctionPatch({saved,error}:Correction, proposed:Patch) {
     if(sameValue(desired,current))continue;
     if(!Object.hasOwn(proposed,name)) {
       for(const part of saved.fields) {
-        if(group(part.name)===group(name) && !part.readOnly && !Object.hasOwn(proposed,part.name))patch[part.name]=part.value;
+        if(reviewKey(part.name)===reviewKey(name) && !part.readOnly && !Object.hasOwn(proposed,part.name))patch[part.name]=part.value;
       }
     }
   }
