@@ -6,3 +6,11 @@
 - Chrome読込用のビルド先は `extension/dist/` と `extension/dist-production/`。配布用ZIPは `npm --prefix extension run package` でリポジトリ直下の `dist/umin-ctr-practice.zip` と `dist/umin-ctr-production-draft.zip` を毎回上書きする。これらの作業・出力ディレクトリはすべてGit対象外とする。
 - 検証は架空データで行う。commit・push・Issue作成前に対象ファイルと本文を確認する。公開対象のWordは未記入の `templates/UMIN-CTR_Prep.doc` のみ。
 - 実装はKISS/YAGNIを守る。実際の運用に必要な入力・照合・停止処理を優先し、網羅的なE2E基盤や将来用の抽象化を足さない。
+
+## Issue・PR・ブランチの完了手順
+
+1. 対応するIssueの完了条件とPRの差分を照合し、未解決の指摘、関連テスト、CIの結果を確認する。問題を修正して再検証し、レビュー結果をPRに残す。自分のPRにはコメント形式でレビューを記録する。
+2. 完了したPRはドラフトを解除し、前提となるPRから順に `main` へマージする。PRを積み重ねた場合はマージ先を順に `main` に変更し、各PRの差分と先端コミットを再確認する。
+3. 修正が `main` に反映されたことを確認する。完了したIssueが自動で閉じなければ、完了として閉じる。未完了のIssueやPRは残す。
+4. ローカルの `main` を同期する。作業ブランチの先端までマージされ、ほかの作業ツリーや未完了PRで使われていないことを確認してから、リモートとローカルの両方でそのブランチを削除する。
+5. 最後に `git status`、残ったブランチ、Issue・PRの状態を確認し、検証結果と未完了事項を報告する。
