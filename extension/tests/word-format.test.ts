@@ -60,14 +60,18 @@ test('unsupported multilevel, missing definitions and inherited numbering stay m
 });
 test('explicit line breaks including w:cr and tabs are retained',async()=>{
  const entries=await parse({'7:4:1':`<w:p>${run('架空A')}<w:r><w:cr/></w:r>${run('架空B')}<w:r><w:br/></w:r>${run('架空C')}<w:r><w:tab/></w:r>${run('架空D')}</w:p>`});
- assert.equal(get(entries,'incj').value,'架空A\n架空B\n架空C\t架空D');assert.equal(get(entries,'incj').resolved,true);
+ assert.equal(get(entries,'incj').value,'架空A\n架空B\n架空C\t架空D');assert.equal(get(entries,'incj').resolved,false);
 });
 test('independent list IDs restart and literal bullet prefixes are retained in free text',async()=>{
  const numbering=numbers('decimal','%1.',0).replace('</w:numbering>','<w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num></w:numbering>');
  const entries=await parse({'7:4:1':para(run('架空A')),'7:5:1':para(run('架空B'),2)},numbering);
  assert.equal(get(entries,'incj').value,'0. 架空A');assert.equal(get(entries,'excj').value,'0. 架空B');
  const bullet=await parse({'7:4:1':para(run('架空A'))},numbers('bullet','•').replace('<w:suff w:val="space"/>',''));
- assert.equal(get(bullet,'incj').value,'•\t架空A');assert.equal(get(bullet,'incj').resolved,true);
+ assert.equal(get(bullet,'incj').value,'•\t架空A');assert.equal(get(bullet,'incj').resolved,false);
+ const decimal=await parse({'7:4:1':para(run('架空A'))},numbers('decimal','%1.').replace('<w:suff w:val="space"/>',''));
+ const entry=get(decimal,'incj');
+ assert.equal(entry.value,'1.\t架空A');assert.equal(entry.source,entry.value);
+ assert.equal(entry.resolved,false);assert.match(entry.issue,/タブ/);
 });
 test('malformed supplemental XML is rejected rather than ignoring its definitions',async()=>{
  const converted=await convertDocx(await docx());converted.styles='<w:styles/>';

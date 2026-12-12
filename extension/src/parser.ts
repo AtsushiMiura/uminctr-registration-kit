@@ -53,6 +53,10 @@ export function parseConverted(input: Converted): Entry[] {
     for (let ri = 0; ri < rows[ti].length; ri++) {
       const expected = template.tables[ti][ri];
       if (cells[ti][ri].length !== expected.cells || htmlTables[ti].rows[ri].cells.length !== expected.cells || normalized(text(cells[ti][ri][0])) !== normalized(expected.label)) fail('template_changed');
+      if (ri === 0 && !expected.label && expected.cells === 3) {
+        const [, japanese, english] = cells[ti][ri];
+        if (normalized(text(japanese)) !== '日本語(Japanese)' || normalized(text(english)) !== '英語(English)') fail('template_changed');
+      }
     }
   }
   for (const unmapped of template.unmappedRows) {
@@ -94,6 +98,9 @@ export function parseConverted(input: Converted): Entry[] {
     if (unsupported || wordIssue || input.warnings || (b.mode === 'choice' && (inheritedHighlight || otherHighlight))) {
       value = field.kind === 'checkbox' ? [] : b.mode === 'text' && !unsupported && !wordIssue ? source : '';
       issue = wordIssue || '書式を完全に読み取れません。Wordの原稿と照合して確定してください';
+    }
+    if (b.mode === 'text' && !issue && source.includes('\t')) {
+      issue = 'タブは転記できません。番号や区切りを原稿と照合し、空白などに直してください';
     }
     if (field.readOnly) {value = ''; issue = 'UMIN画面の機関選択で選び、事前照合で選択結果を確認してください';}
     return {form, field, value, source: wordIssue ? '（未対応の番号・書式はWord原稿で確認）\n' + source : source, issue, resolved: !issue, keep: field.readOnly};

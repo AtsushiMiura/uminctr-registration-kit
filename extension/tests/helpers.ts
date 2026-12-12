@@ -13,7 +13,10 @@ export function dom() {
  return browser;
 }
 export async function docx(edits:Record<string,string>={}, extras:Record<string,string>={}) {
- const rows=template.tables.map(t=>t.map(row=>Array.from({length:row.cells},(_,i)=>p(i===0?row.label:''))));
+ const rows=template.tables.map(t=>t.map((row,ri)=>{
+  const labels=ri===0&&!row.label&&row.cells===3 ? ['', '日本語(Japanese)', '英語(English)'] : [row.label];
+  return Array.from({length:row.cells},(_,i)=>p(labels[i]??''));
+ }));
  for(const [coordinate,xml] of Object.entries(edits)){
   const [t,r,c]=coordinate.split(':').map(Number);rows[t][r][c]=xml;
  }
