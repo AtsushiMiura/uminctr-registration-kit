@@ -6,9 +6,13 @@ import type {Page,Patch} from '../src/model';
 import {Transport} from '../src/transport';
 import {dom,docx,input,menu,p,confirmed} from './helpers';
 
-for(const viaMenu of [false,true])test(viaMenu
- ? 'returning to the menu retains both UMIN errors until each correction is verified'
- : 'a rejected management form identifies the field and stops before save',async t=>{
+const cases={
+ required:'preflight finds four empty management fields and keeps blocking until both pairs are filled',
+ menu:'returning to the menu retains both UMIN errors until each correction is verified',
+ direct:'a rejected management form identifies the field and stops before save',
+};
+for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
+ const viaMenu=scenario==='menu';
  const w=dom().window, doc=w.document;
  t.after(()=>{w.close();Reflect.deleteProperty(globalThis,'window');});
  const bytes=await docx({'0:3:1':p('架空の検証試験'),'0:5:1':p('■日本/Japan'),'18:1:1':p('2031年1月1日')});
@@ -22,7 +26,7 @@ for(const viaMenu of [false,true])test(viaMenu
    postMessage(){this.onmessage({data:{ok:true,result}});}
    terminate(){}
  },chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:1}]}}});
- await import('../src/panel.ts?viaMenu='+viaMenu);
+ await import('../src/panel.ts?management='+scenario);
  Object.defineProperty(get('file'),'files',{value:[{name:'test.docx',size:bytes.byteLength,arrayBuffer:async()=>bytes}]});
  const load=async()=>{get('file').dispatchEvent(new w.Event('change'));await settle();};
  await load();
@@ -35,9 +39,14 @@ for(const viaMenu of [false,true])test(viaMenu
 
  const basic=input(),management=input('management'),progress=input('progress'),calls:string[]=[];
  const field=(page:Page,name:string)=>page.fields.find(f=>f.name===name)!;
- field(management,'i_zip').value='0000000';
- const zip=get('field-i_zip');
- zip.value='1234567';zip.dispatchEvent(new w.Event('input'));
+ const edit=(key:string,value:string)=>{
+   const control=get('field-'+key);
+   control.value=value;control.dispatchEvent(new w.Event('input'));
+ };
+ if(scenario!=='required'){
+   field(management,'i_zip').value='0000000';
+   edit('i_zip','1234567');
+ }
  basic.fields.find(f=>f.name==='titlesj')!.value=basic.identity.scientificTitle!;
  basic.fields.find(f=>f.name==='region')!.value=['01'];
  for(const field of management.fields)if(field.readOnly)field.value='その他';
@@ -68,6 +77,59 @@ for(const viaMenu of [false,true])test(viaMenu
  const scope=()=>[...doc.querySelectorAll('#form-scope input:checked')].map(e=>e.parentElement!.textContent);
  const keepZip=()=>get('field-w_zip').closest('section')!.querySelector<HTMLInputElement>('input[type=checkbox]')!;
  keepZip().click();
+ if(scenario==='required'){
+   doc.querySelectorAll<HTMLInputElement>('#form-scope input')[4].click();
+   for(const key of ['i_zip','w_zip','irb_orgd','irb_addd'])field(management,key).mandatoryGroup=true;
+   const gaps=get('required-check'),count=get('required-count');
+   const recheck=async(n:number)=>{
+     get('preflight').click();await settle();
+     assert.match(get('word-count').textContent!,/0件/);
+     assert.match(get('umin-count').textContent!,/0件/);
+     assert.match(count.textContent!,new RegExp(n+'件'));
+     assert.equal(gaps.querySelectorAll('button').length,n);
+     assert.equal(doc.querySelector('#review input'),null);
+     assert.ok(get('run').disabled);
+   };
+   await recheck(4);
+   assert.match(gaps.textContent!,/責任研究者.*郵便番号.*試験問い合わせ窓口.*郵便番号/);
+   assert.match(gaps.textContent!,/IRB等連絡先（公開）.*組織名.*英語.*住所.*英語/);
+   gaps.querySelector('button')!.click();
+   assert.equal(doc.activeElement,get('field-i_zip'));
+   assert.equal(get('field-i_zip').getAttribute('aria-describedby'),'required-i_zip');
+   edit('i_zip','1111111');
+   assert.equal(get('field-i_zip').hasAttribute('aria-describedby'),false);
+   assert.match(count.textContent!,/3件/);
+   count.click();assert.equal(doc.activeElement,gaps.querySelector('h3'));
+   get('next').click();
+   assert.equal(doc.activeElement,keepZip());
+   assert.equal(keepZip().getAttribute('aria-describedby'),'required-w_zip');
+   assert.match(keepZip().closest('section')!.textContent!,/維持する.*外して/);
+   keepZip().click();edit('w_zip','2222222');
+   await recheck(2);
+   assert.doesNotMatch(gaps.textContent!,/郵便番号/);
+   edit('irb_orgd','Example');edit('irb_addd','Test');
+   assert.equal(get('next').textContent,'再照合');
+   assert.ok(get('run').disabled);
+   get('next').click();await settle();
+   assert.ok(count.hidden && gaps.hidden);
+   assert.equal(doc.querySelector('.required-note'),null);
+   assert.ok(doc.querySelector('#review input'));
+   assert.deepEqual(calls,['open','menu','open'],'no extra navigation or writes');
+   edit('i_zip','');await recheck(1);
+   switchMode('new');assert.ok(count.hidden && gaps.hidden);
+   switchMode('resume');assert.ok(count.hidden && gaps.hidden);
+   assert.deepEqual(scope(),['管理情報等']);
+   assert.ok(get('run').disabled);
+   field(management,'i_fnamej').mandatoryGroup=true;
+   field(management,'i_namej').mandatoryGroup=true;
+   page=menu();
+   await recheck(3);
+   const person=get('field-i_fnamej').closest('section')!;
+   assert.equal(person.querySelectorAll('.required-note').length,1);
+   assert.match(person.querySelector('.required-note')!.textContent!,/日本語.*名/);
+   assert.match(person.querySelector('.required-note')!.textContent!,/姓/);
+   return;
+ }
  get('all').click();
  switchMode('new');assert.deepEqual(scope(),['基本情報']);
  switchMode('resume');assert.deepEqual(scope(),['管理情報等','進捗等']);

@@ -114,11 +114,11 @@ export function renderUnit(unit:Entry[],onChange:()=>void) {
   const limit=(constraints.maxBytes as Record<string,number>)[field.name];
   const zip=field.name==='i_zip' || field.name==='w_zip';
   const issue=node('p',zip && entry.issue===MANUAL_ISSUE
-    ? 'Wordに郵便番号の専用欄はありません。住所を確認し、郵便番号を半角で入力してください。空欄で確定すると現在の値を維持します。'
+    ? 'Wordに郵便番号の専用欄はありません。住所や補足を確認し、半角で入力してください。空欄で確定すると、保存済みの値があれば維持します。'
     : entry.issue,'issue');
   issue.id='issue-'+field.name;
   const blankNote=!person && entry.form!=='basic' && entry.issue
-    ? node('p','空欄は現在の値を維持します。「3 照合」の差分で消去を選べます。','hint') : undefined;
+    ? node('p','空欄は現在の値を維持します。「3 照合」の差分で消去できる項目を選べます。','hint blank-note') : undefined;
   let confirm:HTMLButtonElement|undefined;
   function refresh() {
     const issues=unitIssues(unit);

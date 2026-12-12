@@ -21,6 +21,7 @@
     <div id="check-counts" hidden>
       <button id="word-count" aria-controls="editor"></button>
       <button id="umin-count" aria-controls="input-errors"></button>
+      <button id="required-count" aria-controls="required-check" hidden></button>
     </div>
   </header>
   <main>
@@ -81,6 +82,7 @@
       </div>
       <p class="hint">照合中はUMINを操作しないでください。初回はChromeの確認画面でアクセスを許可します。</p>
       <button id="preflight" class="primary" disabled>事前照合（保存しません）</button>
+      <section id="required-check" hidden></section>
       <div id="review"></div>
     </section>
 

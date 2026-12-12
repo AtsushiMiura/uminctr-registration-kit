@@ -42,6 +42,7 @@ export function readDom() {
       const row = e.closest('tr');
       const rowLabel = row && ['名', 'ミドルネーム', '姓'].includes(clean(row.cells?.[0]?.textContent)) ? clean(row.cells[0].textContent) : '';
       fields.push({ name: e.name, kind, tag: e.tagName.toLowerCase(), section, heading: group.heading,
+        ...(box.id === 'Input_vew_Mandatory' ? {mandatoryGroup:true} : {}),
         language, paragraph: paragraphs.indexOf(p), rowLabel, readOnly: !!e.readOnly, disabled: !!e.disabled,
         count: peers.length, maxLength: e.getAttribute('maxlength') === null ? null : Number(e.getAttribute('maxlength')),
         value: kind === 'checkbox' ? peers.filter(x => x.checked).map(x => x.value).sort() : kind === 'radio' ? peers.find(x => x.checked)?.value || '' : e.value,
@@ -157,6 +158,19 @@ export function schemaIssues(page, id) {
   return issues;
 }
 
+export function isRequiredField(page, id, field) {
+  // UMIN marks entire groups, including optional middle names and the
+  // Japanese free-text institution used only for the picker choice その他.
+  if (!field.mandatoryGroup || field.readOnly) return false;
+  if (id === 'basic') return true;
+  if (id !== 'management' || /^[iw]_mnamej?$/.test(field.name)) return false;
+  if (field.name === 'sponsorj' || field.name === 'fundj') {
+    const picker = field.name.slice(0, -1) + '_nm';
+    return page.fields.some(f => f.name === picker && norm(f.value) === 'その他');
+  }
+  return true;
+}
+
 export function planPatch(page, id, patch) {
   const issues = schemaIssues(page, id), changes = [];
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return {issues: [...issues, {code: 'patch_must_be_object'}], changes};
@@ -185,6 +199,14 @@ export function planPatch(page, id, patch) {
     }
   }
   const proposed = page.fields.map(f => ({...f, value: Object.hasOwn(patch, f.name) ? patch[f.name] : f.value}));
+  const missing = new Set();
+  for (const field of proposed) {
+    if (!isRequiredField(page, id, field)) continue;
+    if (Array.isArray(field.value) ? !field.value.length : !norm(field.value)) {
+      missing.add(field.name.replace(/^discldt_(mm|dd)$/, 'discldt_yyyy'));
+    }
+  }
+  for (const name of missing) issues.push({name, code:'missing_required'});
   const text = validateFormText(proposed.filter(f => f.kind !== 'text' || typeof f.value === 'string'));
   issues.push(...text.issues);
   return {issues, warnings:text.warnings, changes, unchanged: Object.keys(patch).length - changes.length};
