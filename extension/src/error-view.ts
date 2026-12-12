@@ -16,20 +16,20 @@ export function displayStop(box:HTMLElement,form:string,operation:keyof typeof o
 
 export function requiredChecklist(box:HTMLElement, count:HTMLButtonElement, missing:Entry[], jump:(name:string)=>void) {
   for(const control of document.querySelectorAll('#editor [aria-describedby^="required-"]'))control.removeAttribute('aria-describedby');
-  for(const note of document.querySelectorAll('.required-note')){
-    note.remove();
-  }
+  for(const note of document.querySelectorAll('.required-note'))note.remove();
   box.replaceChildren();
   box.hidden=count.hidden=!missing.length;
   count.textContent=missing.length?`事前照合　必須欄の未入力 ${missing.length}件`:'';
   if(!missing.length)return;
-  const heading=node('h3',count.textContent);
+  const heading=node('h3','未入力の必須欄を確認');
   heading.tabIndex=-1;
-  box.append(heading,node('p','このままでは必須欄が空になります。項目を選び、パネルで補ってから再照合してください。まだ保存していません。','issue'));
+  box.append(heading,node('p','保存先も空欄です。項目を選び、パネルで補ってから再照合してください。','issue'));
   for(const {field,form,keep} of missing) {
-    const label=field.datePart?field.heading.split('/')[0]:fieldLabel(field).replaceAll(' ・ ',' ＞ ');
-    const prefix=formNames[form]+' ＞ ';
-    const button=node('button',(label.startsWith(prefix)?label:prefix+label)+'　入力欄へ');
+    const context=[...new Set([formNames[form],field.section.split('/')[0]])].join(' ＞ ');
+    const label=[field.heading.split('/')[0],field.language,field.rowLabel].filter(Boolean).join(' ・ ');
+    const button=node('button');
+    button.setAttribute('aria-label',context+' ＞ '+label.replaceAll(' ・ ',' ＞ ')+'　入力欄へ');
+    button.append(node('span',context,'hint'),node('strong',label),node('span','入力欄へ','required-link'));
     button.onclick=()=>jump(field.name);
     box.append(button);
     const control=document.getElementById('field-'+field.name)!;

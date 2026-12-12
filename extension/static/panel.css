@@ -94,7 +94,12 @@ nav button:focus-visible { outline-offset: -3px; }
 #required-count { grid-column: 1 / -1; }
 #input-errors, .umin-error, #stop-context, #required-check { display: grid; gap: var(--s2); }
 #required-check h3 { color: var(--danger); }
-#required-check button { font-size: var(--small); text-align: left; }
+#required-check button {
+  display: grid; grid-template-columns: 1fr auto; column-gap: var(--s2);
+  font-size: var(--small); text-align: left;
+}
+#required-check button .hint { grid-column: 1 / -1; }
+.required-link { align-self: center; white-space: nowrap; }
 .field:is(:has(.required-note),[data-umin-error="rejected"]) :is(.badge,.blank-note) { display: none; }
 #input-errors:has(.umin-error:not([data-state="reviewed"])) h3, .umin-error strong, #stop-context h3 { color: var(--danger); }
 .umin-error {

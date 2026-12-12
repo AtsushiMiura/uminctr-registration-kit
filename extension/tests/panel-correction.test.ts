@@ -93,6 +93,9 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
    await recheck(4);
    assert.match(gaps.textContent!,/責任研究者.*郵便番号.*試験問い合わせ窓口.*郵便番号/);
    assert.match(gaps.textContent!,/IRB等連絡先（公開）.*組織名.*英語.*住所.*英語/);
+   const links=[...gaps.querySelectorAll('button')];
+   assert.deepEqual(links.map(b=>b.querySelector('strong')?.textContent),['郵便番号','郵便番号','組織名 ・ 英語','住所 ・ 英語']);
+   assert.equal(new Set(links.map(b=>b.getAttribute('aria-label'))).size,4);
    gaps.querySelector('button')!.click();
    assert.equal(doc.activeElement,get('field-i_zip'));
    assert.equal(get('field-i_zip').getAttribute('aria-describedby'),'required-i_zip');
