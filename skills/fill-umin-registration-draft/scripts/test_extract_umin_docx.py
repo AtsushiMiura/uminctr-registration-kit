@@ -66,6 +66,29 @@ class ExtractionTests(unittest.TestCase):
         result = self.run_source(p('item', 3) + p('next', 3), definitions)
         self.assertEqual([b['rendered'] for b in result['blocks']], ['5. item', '6. next'])
 
+    def test_hidden_run_does_not_leak_text_or_highlights(self):
+        for prop in ('vanish', 'specVanish', 'webHidden'):
+            with self.subTest(prop=prop):
+                body = (f'<w:p><w:r><w:rPr><w:{prop}/><w:highlight w:val="yellow"/></w:rPr>'
+                        f'<w:t>hidden</w:t></w:r><w:r><w:rPr><w:{prop} w:val="off"/></w:rPr>'
+                        '<w:t>visible</w:t></w:r></w:p>')
+                result = self.run_source(body)
+                self.assertEqual(result['blocks'][0]['text'], 'visible')
+                self.assertNotIn('highlights', result['blocks'][0])
+                self.assertEqual(result['warnings'][0]['location'], 'body/p0')
+
+    def test_deleted_row_does_not_advance_numbering_or_shift_coordinates(self):
+        numbers = ('<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/>'
+                   '<w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>'
+                   '<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>')
+        body = ('<w:tbl><w:tr><w:trPr><w:del/></w:trPr><w:tc>' + p('old', 1) +
+                '</w:tc></w:tr><w:tr><w:tc>' + p('kept', 1) + '</w:tc></w:tr></w:tbl>')
+        result = self.run_source(body, numbers)
+        rows = result['blocks'][0]['rows']
+        self.assertEqual([row['row_index'] for row in rows], [1])
+        self.assertEqual(rows[0]['cells'][0]['text'], '1. kept')
+        self.assertEqual(result['warnings'][0]['location'], 'table0/row0')
+
     def test_deleted_move_does_not_leak_highlights(self):
         body = '<w:p><w:moveFrom><w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t>old selected</w:t></w:r></w:moveFrom><w:r><w:t>current</w:t></w:r></w:p>'
         result = self.run_source(body)

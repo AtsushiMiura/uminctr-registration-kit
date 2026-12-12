@@ -38,7 +38,7 @@ export function readWord(xml: Document, numbering = '', styles = ''): Map<Elemen
   for (const p of paragraphs) {
     const item: WordParagraph = {text:'', highlights:[], marker:'', suffix:'', issue:''};
     result.set(p, item);
-    if (inherited(p, ['numPr','highlight','vanish','webHidden','caps','smallCaps'])) item.issue = 'スタイル由来の番号・強調・表示設定を原稿と照合してください';
+    if (inherited(p, ['numPr','highlight','vanish','webHidden','specVanish','caps','smallCaps'])) item.issue = 'スタイル由来の番号・強調・表示設定を原稿と照合してください';
     let highlighted = '';
     const flush = () => {if (highlighted) item.highlights.push(highlighted); highlighted = '';};
     function append(s: string, yellow: boolean) {item.text += s; if (yellow) highlighted += s; else flush();}
@@ -47,7 +47,7 @@ export function readWord(xml: Document, numbering = '', styles = ''): Map<Elemen
       if (e.localName === 'r') {
         const properties = child(e, 'rPr');
         const highlight = val(child(properties, 'highlight'));
-        if (properties && ['vanish','webHidden','caps','smallCaps','rtl'].some(t => descendants(properties, t).length)) item.issue = '非表示などの文字設定を原稿と照合してください';
+        if (properties && ['vanish','webHidden','specVanish','caps','smallCaps','rtl'].some(t => descendants(properties, t).length)) item.issue = '非表示などの文字設定を原稿と照合してください';
         if (highlight && !['yellow','none'].includes(highlight)) item.issue = '黄色以外の強調を原稿と照合してください';
         for (const c of [...e.children]) if (c.localName !== 'rPr') walk(c, highlight === 'yellow');
       } else if (e.localName === 't') append(e.textContent || '', yellow);

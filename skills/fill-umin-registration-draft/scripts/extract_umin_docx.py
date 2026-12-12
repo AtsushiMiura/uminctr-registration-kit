@@ -21,8 +21,18 @@ def val(element, default=None):
     return element.get(W + "val", default) if element is not None else default
 
 
+def hidden_run(element):
+    if element.tag != W + "r":
+        return False
+    props = element.find("w:rPr", NS)
+    return props is not None and any(
+        prop.tag in {W + "vanish", W + "webHidden", W + "specVanish"}
+        and val(prop, "true").lower() not in {"0", "false", "off"} for prop in props
+    )
+
+
 def final_text(element):
-    if element.tag in OMIT:
+    if element.tag in OMIT or hidden_run(element):
         return ""
     if element.tag == W + "t":
         return element.text or ""
@@ -34,7 +44,7 @@ def final_text(element):
 
 
 def final_runs(element):
-    if element.tag in OMIT:
+    if element.tag in OMIT or hidden_run(element):
         return
     if element.tag == W + "r":
         yield element
@@ -50,6 +60,9 @@ class Extractor:
         self.document = ET.fromstring(archive.read("word/document.xml"))
         self.numbering = self.read_optional(archive, "word/numbering.xml")
         styles = self.read_optional(archive, "word/styles.xml")
+        if styles is not None and any(styles.find(f".//w:{tag}", NS) is not None
+                                      for tag in ("vanish", "webHidden", "specVanish")):
+            self.warn("styles", "Styles may hide text; check the affected paragraphs in Word.")
         self.styles = {
             e.get(W + "styleId"): e for e in styles.findall("w:style", NS)
         } if styles is not None else {}
@@ -124,6 +137,8 @@ class Extractor:
         return info
 
     def paragraph(self, element, where):
+        if any(hidden_run(run) for run in element.iter(W + "r")):
+            self.warn(where, "Hidden text omitted; verify visible content in Word.")
         text = final_text(element)
         number = self.marker(element, where)
         marker = number["marker"] if number else None
@@ -156,6 +171,9 @@ class Extractor:
             elif child.tag == W + "tbl":
                 rows = []
                 for ri, row in enumerate(child.findall("w:tr", NS)):
+                    if row.find("w:trPr/w:del", NS) is not None:
+                        self.warn(f"table{table_index}/row{ri}", "Deleted row omitted; check revisions in Word.")
+                        continue
                     cells = []
                     for ci, cell in enumerate(row.findall("w:tc", NS)):
                         where = f"table{table_index}/row{ri}/cell{ci}"
