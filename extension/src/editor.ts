@@ -1,6 +1,6 @@
 import {constraints,uminBytes} from '../../skills/fill-umin-registration-draft/scripts/umin_text.mjs';
-import type {Entry,Field,Value} from './model';
-import {needsReview,personName,unitIssues} from './review';
+import {blank,type Entry,type Field,type Value} from './model';
+import {MANUAL_ISSUE,needsReview,personName,unitIssues} from './review';
 import {renderPerson} from './person-editor';
 
 export function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {const n = document.createElement(tag); n.textContent = text; n.className = className; return n;}
@@ -19,6 +19,7 @@ export const validationMessages: Record<string,string> = {
  disabled_field:'この入力欄は操作できない状態です。',
  use_institution_picker:'UMIN画面で機関を選択してください。',
  specify_all_date_parts_including_blanks:'日付は年・月・日をまとめて指定してください。空欄にする部分も対象に含めてください。',
+ incomplete_date:'年・月・日をすべて入力してください。元の日付を残す場合は「年月日をまとめて維持する」を選んでください。',
  invalid_calendar_date:'存在しない日付です。年・月・日を確認してください。',
  past_disclosure_date:'過去の日付が入力されています。一般公開の予定日を確認し、本日（日本時間）以降の日付を指定してください。',
  invalid_input:'UMINで入力エラーになりました。該当欄の内容と画面の案内を確認してください。',
@@ -108,21 +109,30 @@ export function renderUnit(unit:Entry[],onChange:()=>void) {
   const feedback=node('p','','error'), count=node('p','','hint counter');
   feedback.id='feedback-'+field.name;
   const limit=(constraints.maxBytes as Record<string,number>)[field.name];
-  const issue=node('p',entry.issue,'issue');
+  const zip=field.name==='i_zip' || field.name==='w_zip';
+  const issue=node('p',zip && entry.issue===MANUAL_ISSUE
+    ? 'Wordに郵便番号の専用欄はありません。住所を確認し、郵便番号を半角で入力してください。空欄で確定すると現在の値を維持します。'
+    : entry.issue,'issue');
+  issue.id='issue-'+field.name;
+  const blankNote=!person && entry.form!=='basic' && entry.issue
+    ? node('p','空欄は現在の値を維持します。「3 照合」の差分で消去を選べます。','hint') : undefined;
   let confirm:HTMLButtonElement|undefined;
   function refresh() {
     const issues=unitIssues(unit);
     const pending=needsReview(unit,issues);
     box.toggleAttribute('data-pending',pending);
-    state.textContent=pending?'要確認':entry.keep?'維持':entry.issue?'確定済み':'読込済み';
+    const empty=entry.form!=='basic' && unit.every(e=>blank(e.value));
+    state.textContent=pending?'要確認':entry.keep?'維持':empty?'空欄・維持':entry.issue?'確定済み':'読込済み';
     state.classList.toggle('warn',pending);
     issue.hidden=entry.keep || entry.resolved || !entry.issue;
+    if(blankNote)blankNote.hidden=pending || entry.keep || !empty;
     feedback.textContent=[...new Set(issues.map(i=>validationMessages[i.code]||'入力内容を確認してください。'))].join(' ');
     for (const e of unit) {
       const control=box.querySelector('#field-'+e.field.name);
       const invalid=issues.some(i=>!!field.datePart || i.name.split(',').includes(e.field.name));
       control?.setAttribute('aria-invalid',String(invalid));
       if (invalid) control?.setAttribute('aria-describedby',feedback.id);
+      else if (!issue.hidden && !person) control?.setAttribute('aria-describedby',issue.id);
       else control?.removeAttribute('aria-describedby');
     }
     if (limit && !person) {
@@ -134,14 +144,15 @@ export function renderUnit(unit:Entry[],onChange:()=>void) {
     if (confirm) {
       confirm.disabled=entry.keep || entry.resolved || issues.length>0;
       if(field.datePart)confirm.hidden=entry.resolved;
-      else if(entry.resolved)confirm.textContent='確定済み';
+      confirm.textContent=entry.resolved?'確定済み':empty?'空欄のまま確定（既存値を維持）':field.datePart?'この年月日で確定':'この内容で確定';
     }
   }
   function updated() {refresh();onChange();}
   function changed() {for (const e of unit) e.resolved=true;updated();}
   if (!person) {
     const source=node('details','','source');
-    source.append(node('summary','原稿を見る'),node('pre',entry.source || '（空欄）'));
+    source.open=zip && !entry.resolved && !entry.keep;
+    source.append(node('summary',zip?'原稿の住所を見る':'原稿を見る'),node('pre',entry.source || '（空欄）'));
     box.append(issue,source);
     let control:HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement|HTMLFieldSetElement;
     if (field.datePart) {
@@ -162,6 +173,7 @@ export function renderUnit(unit:Entry[],onChange:()=>void) {
     if (limit) box.append(count);
     box.append(feedback);
     if (entry.form!=='basic') {
+      if(blankNote)box.append(blankNote);
       const label=node('label'),keep=node('input');
       keep.type='checkbox'; keep.checked=entry.keep;
       keep.onchange=()=>{for(const e of unit)e.keep=keep.checked;control.disabled=keep.checked;updated();};
@@ -169,7 +181,7 @@ export function renderUnit(unit:Entry[],onChange:()=>void) {
       box.append(label);
     }
     if (field.datePart || (!entry.resolved && (!field.options || Array.isArray(entry.value) || entry.value!==''))) {
-      confirm=node('button',field.datePart?'この年月日で確定':'この内容で確定');
+      confirm=node('button');
       confirm.onclick=changed; box.append(confirm);
     }
   } else {

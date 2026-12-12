@@ -50,6 +50,7 @@ export function unitIssues(unit: Entry[]): {name:string;code:string}[] {
   if (first.datePart) {
     const [y,m,d] = ['yyyy','mm','dd'].map(part=>String(unit.find(e=>e.field.datePart===part)?.value ?? ''));
     const date = new Date(Date.UTC(+y,+m-1,+d));
+    if ([y,m,d].some(Boolean) && ![y,m,d].every(Boolean))return [{name:first.name,code:'incomplete_date'}];
     if ((y && !/^[1-9]\d{3}$/.test(y)) || (m && !/^(0[1-9]|1[012])$/.test(m)) ||
         (d && !/^(0[1-9]|[12]\d|3[01])$/.test(d)) ||
         (y && m && d && (date.getUTCMonth()!==+m-1 || date.getUTCDate()!==+d))) {
