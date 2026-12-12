@@ -9,6 +9,7 @@ import {confirmed,docx,dom,input,menu,p} from './helpers';
 
 const cases={
  access:'a successful inspection of the new form clears only the resolved tab access warning',
+ required:'blank mandatory basic fields block approval before submission and can be filled from the checklist',
  manual:'a rejected new title can be corrected manually and resumed on the matching draft',
  unknown:'an unidentified new rejection stays locked until the manually saved basic information is verified',
  uncertain:'switching to resume after an uncertain new save preserves the warning and prevents duplicate creation',
@@ -28,6 +29,7 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
    terminate(){}
  },chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:1}]}}});
  let page:Page={...input(),identity:{},url:BASE+'ctr_ins_f1.cgi'};
+ if(scenario==='required')for(const field of page.fields)if(['titlej','titleb'].includes(field.name))field.mandatoryGroup=true;
  const calls:string[]=[];
  let readable=scenario!=='access';
  Object.assign(Transport.prototype,{
@@ -76,6 +78,30 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
    assert.ok(get('stop-context').hidden);
    assert.equal(get('mode').value,'new');
    assert.ok(doc.querySelector('#review input'));
+   assert.deepEqual(calls,[]);
+   return;
+ }
+ if(scenario==='required'){
+   const list=get('required-check');
+   assert.equal(doc.querySelector('#review input'),null);
+   assert.match(get('word-count').textContent!,/0件/);
+   assert.match(get('umin-count').textContent!,/0件/);
+   assert.match(get('required-count').textContent!,/事前照合.*2件/);
+   assert.equal(doc.activeElement,list.querySelector('h3'));
+   assert.match(list.textContent!,/基本情報.*一般向け試験名.*日本語/);
+   assert.match(list.textContent!,/一般向け試験名略称.*英語/);
+   for(const [key,value] of [['titlej','架空の試験'],['titleb','Example']]){
+     get('next').click();
+     const control=get('field-'+key);
+     assert.equal(doc.activeElement,control);
+     assert.ok(control.closest('.field')?.querySelector('.required-note'));
+     control.value=value;control.dispatchEvent(new w.Event('input'));
+     assert.ok(get('run').disabled);
+   }
+   assert.equal(get('next').textContent,'再照合');
+   get('next').click();await settle();
+   assert.ok(get('required-count').hidden && list.hidden);
+   assert.ok(doc.querySelector('#review input[type=checkbox]'));
    assert.deepEqual(calls,[]);
    return;
  }

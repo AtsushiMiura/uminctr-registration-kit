@@ -5,7 +5,7 @@ export const formNames: Record<string,string> = {basic:'基本情報',purpose:'�
 export interface Field {
   name: string; kind: string; tag: string; heading: string; section: string; language: string;
   paragraph: number; rowLabel: string; count: number; readOnly: boolean; disabled: boolean;
-  options?: string[][]; datePart?: string; maxLength?: number | null; value: Value;
+  options?: string[][]; datePart?: string; maxLength?: number | null; mandatoryGroup?: boolean; value: Value;
 }
 export interface Page {
   inputErrors?: {name:string;sectionGroup?:boolean;language?:string;code:'past_disclosure_date'|'invalid_input'|'missing_input'|'missing_selection'|'invalid_value'}[];

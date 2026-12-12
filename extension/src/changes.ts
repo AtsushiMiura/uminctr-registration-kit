@@ -1,4 +1,4 @@
-import {sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
+import {isRequiredField,sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {blank,formNames,type Entry,type Field,type Page,type Patch,type Value} from './model';
 import {fieldLabel,node,valueText} from './editor';
 import {personName,reviewUnits} from './review';
@@ -36,7 +36,7 @@ export function changesFor(form:string,page:Page,patch:Patch,saved?:Page,choices
     const after=assigned?patch[name]:field.readOnly?value:before;
     if (sameValue(before,after) && (assigned || blank(before))) continue;
     const kind=sameValue(before,after)?'維持':blank(after)?'消去':blank(before)?'追加':'変更';
-    changes.push({kind,form,field,before,after,eraseKey:choices.get(name)});
+    changes.push({kind,form,field,before,after,eraseKey:isRequiredField(page,form,field)?undefined:choices.get(name)});
   }
   return changes;
 }

@@ -8,6 +8,19 @@ import {dom,input} from './helpers';
 const error='<font color="#FF0000">過去の日付が入力されています。</font>';
 const date=['yyyy','mm','dd'].map(part=>`<select name="discldt_${part}"></select>`).join('');
 
+test('the repeated mandatory group marker is independent of a UMIN rejection',t=>{
+  const {window}=dom();
+  t.after(()=>window.close());
+  window.document.body.innerHTML=`
+    <div id="Input_vew_Mandatory"><h3>郵便番号/Zip code</h3><p><input name="i_zip"></p></div>
+    <div id="Input_vew_any"><h3>ホームページ</h3><p><input name="w_url"></p></div>
+    <div id="Input_vew_Mandatory"><h3>住所/Address</h3>
+      <p>日本語<textarea name="irb_adddj"></textarea></p><p>英語<textarea name="irb_addd"></textarea></p></div>`;
+  const page=readDom();
+  assert.deepEqual(page.fields.filter(f=>f.mandatoryGroup).map(f=>f.name),['i_zip','irb_adddj','irb_addd']);
+  assert.equal(page.inputErrors,undefined);
+});
+
 test('the required notices in a UMIN language paragraph identify only the rejected language',t=>{
   const {window}=dom();
   t.after(()=>window.close());

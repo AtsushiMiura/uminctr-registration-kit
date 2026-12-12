@@ -33,6 +33,39 @@ test('partial patches preserve all unrelated fields and reject invalid dates',()
   assert(planPatch(p,'progress',{prtdt_yyyy:'2027',prtdt_mm:'02',prtdt_dd:'29'}).issues.some(i=>i.code==='invalid_calendar_date'));
   assert(planPatch(p,'progress',{prtdt_yyyy:'2026'}).issues.some(i=>i.code==='specify_all_date_parts_including_blanks'));
 });
+test('preflight checks resulting values, including preserved and explicitly cleared fields',()=>{
+  const p=input('management');
+  const mark=['i_zip','w_zip','irb_orgd','irb_addd'];
+  for(const field of p.fields)if(mark.includes(field.name))field.mandatoryGroup=true;
+  const missing=patch=>planPatch(p,'management',patch).issues.filter(i=>i.code==='missing_required').map(i=>i.name);
+  assert.deepEqual(missing({}),mark);
+  const zips={i_zip:'1111111',w_zip:'2222222'};
+  assert.deepEqual(missing(zips),['irb_orgd','irb_addd']);
+  const filled={...zips,irb_orgd:'Example',irb_addd:'Test'};
+  assert.deepEqual(missing(filled),[]);
+  for(const f of p.fields)if(f.name in filled)f.value=filled[f.name];
+  assert.deepEqual(missing({}),[]);
+  assert.deepEqual(missing({w_zip:'',irb_addd:'　 '}),['w_zip','irb_addd']);
+});
+test('mandatory groups respect name parts, institution choice, one date and a checkbox group',()=>{
+  const missing=(page,id,patch={})=>planPatch(page,id,patch).issues.filter(i=>i.code==='missing_required').map(i=>i.name);
+  const p=input('management');
+  const mark=['i_fnamej','i_mnamej','w_mname','sponsor_nm','sponsorj','fund_nm','fundj',
+    'discldt_yyyy','discldt_mm','discldt_dd'];
+  for(const f of p.fields)if(mark.includes(f.name))f.mandatoryGroup=true;
+  p.fields.find(f=>f.name==='sponsor_nm').value='その他';
+  p.fields.find(f=>f.name==='fund_nm').value='架空機関';
+  assert.deepEqual(missing(p,'management'),['i_fnamej','sponsorj','discldt_yyyy']);
+  assert.deepEqual(missing(p,'management',{i_fnamej:'架空',sponsorj:'架空機関',
+    discldt_yyyy:'2031',discldt_mm:'01',discldt_dd:'02'}),[]);
+  const basic=input('basic');
+  for(const f of basic.fields)if(['titlej','titleb','region'].includes(f.name))f.mandatoryGroup=true;
+  assert.deepEqual(missing(basic,'basic'),['titlej','titleb','region']);
+  assert.deepEqual(missing(basic,'basic',{titlej:'架空',titleb:'Example',region:['01']}),[]);
+  const other=input('progress');
+  other.fields[0].mandatoryGroup=true;
+  assert.deepEqual(missing(other,'progress'),[],'other forms have different conditional requirements');
+});
 test('detects external edits to untouched fields',()=>{
   const a=input('design'), b=structuredClone(a); b.fields.find(f=>f.name==='exc').value='1. External edit';
   assert.deepEqual(valueDifferences(a,b),[{name:'exc',code:'value_changed'}]);
