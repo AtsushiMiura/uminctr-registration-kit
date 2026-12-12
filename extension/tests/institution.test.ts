@@ -19,14 +19,19 @@ test('Busy stops immediately without reopening or waiting for selection timeout'
  await assert.rejects(selectOtherInstitution(port,target,page,'sponsors',new AbortController().signal),/server_busy/);
  assert.equal(opens,1);assert.equal(inspections,1);assert.equal(removed,true);
 });
-test('an unfinished popup stops after five seconds without selecting or reopening',async()=>{
+test('an unfinished popup stops after five seconds without selecting or reopening',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:0});
  const page=input('management'),target={tabId:1,receipt,scientificTitle:title};
  let created:(tab:any)=>void=()=>{},removed=false,opens=0,inspections=0;
  Object.assign(globalThis,{chrome:{tabs:{onCreated:{addListener:(fn:any)=>{created=fn;},removeListener:()=>{removed=true;}},get:async()=>({id:2,status:'loading'})},scripting:{executeScript:async()=>{inspections++;}}}});
  const port={read:async()=>page,request:async()=>{opens++;created({id:2,openerTabId:1});},navigate:async()=>page};
- const start=Date.now();
- await assert.rejects(selectOtherInstitution(port,target,page,'sponsors',new AbortController().signal),/institution_popup_incomplete/);
- assert.ok(Date.now()-start>=5000);assert.ok(Date.now()-start<6500);
+ const stopped=assert.rejects(selectOtherInstitution(port,target,page,'sponsors',new AbortController().signal),/institution_popup_incomplete/);
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ await settle();
+ for(let i=0;i<33;i++){t.mock.timers.tick(150);await settle();}
+ assert.equal(Date.now(),4950);assert.equal(removed,false);
+ t.mock.timers.tick(150); // first poll after the deadline
+ await stopped;
  assert.equal(opens,1);assert.equal(inspections,0);assert.equal(removed,true);
 });
 test('opening selects the exact institution button and rejects duplicate or changed controls',()=>{
