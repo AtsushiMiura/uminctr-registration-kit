@@ -31,6 +31,7 @@ const messages: Record<string,string> = {
  wrong_trial_or_final:'対象試験が一致しないか、操作対象外の画面です。操作を停止しました。',
  start_at_menu:'UMINのフォーム選択画面から開始してください。',verification_failed:'入力制約・画面構造・値の照合に失敗しました。再送せず、画面の状態を確認してください。',
  stale_page:'事前照合後に画面が変わりました。もう一度事前照合してください。',wrong_phase:'想定した画面へ進みませんでした。画面上のエラーと保存状態を確認してください。',
+ unidentified_input:'UMINの入力画面に戻りました。項目を特定できません。画面上の指摘を確認してください。再送はしていません。',
  timeout_no_retry:'応答を確認できませんでした。自動再送はしません。保存状態を確認してから事前照合をやり直してください。',
  connection_lost:'画面との接続が切れました。保存状態を確認してから事前照合をやり直してください。',
  operation_failed:'操作を停止しました。画面の状態を確認してください。',unexpected_action:'保存先または画面の操作構造が想定と異なります。',
@@ -107,14 +108,29 @@ function visit(step:string, move=true) {
 for(const button of document.querySelectorAll<HTMLButtonElement>('nav button')) {
   button.onclick=()=>visit(button.dataset.step!);
 }
-function invalidate(rechecking=false) {
+function reopenReviewed(edited?:Entry[]) {
+  for(const record of uminErrors) {
+    if(record.state!=='reviewed')continue;
+    if(!edited || edited.some(e=>e.form===record.form && Object.hasOwn(record.rejected,e.field.name)))record.state='rejected';
+  }
+}
+function invalidate(rechecking=false,edited?:Entry[]) {
+  // Discard every executable approval, but keep the last check for unaffected
+  // fields. Clearing a deletion can change more than the edited field.
+  reopenReviewed(erasures.size?undefined:edited);
   if(!rechecking)erasures.clear();
   decisionsPending=false;
   const reviewed=!!$('review').childElementCount;
-  for(const record of uminErrors)if(record.state==='reviewed')record.state='rejected';
   baseline={}; patches={}; $('review').replaceChildren();
   $<HTMLButtonElement>('run').disabled=true;
   return reviewed;
+}
+function newLockReason() {
+  if(mode!=='new' || !newAttempted || correction)return '';
+  const stop=$('stop-context');
+  return !stop.hidden && stop.hasAttribute('data-unidentified')
+    ? 'UMINの入力画面で指摘を確認し、手動で修正してください。基本情報を保存したら「途中再開」で同じ下書きを照合してください。'
+    : messages.new_attempted;
 }
 function updateButtons() {
   const loaded=entries.length>0;
@@ -131,20 +147,20 @@ function updateButtons() {
     $<HTMLSelectElement>('mode').disabled=true;
     $<HTMLButtonElement>('resume').disabled=true;
   }
-  const lockedNew=mode==='new' && newAttempted && !correction;
+  const lockedNew=newLockReason();
   document.querySelector<HTMLOptionElement>('#mode option[value=new]')!.disabled=newAttempted;
-  $<HTMLButtonElement>('preflight').disabled=busy || !loaded || lockedNew;
-  if(lockedNew)$('stage-note').textContent=messages.new_attempted;
+  $<HTMLButtonElement>('preflight').disabled=busy || !loaded || !!lockedNew;
+  if(lockedNew)$('stage-note').textContent=lockedNew;
   if(correction)$('stage-note').textContent='入力エラーの修正中です。「2 確認」で修正し、現在の画面で再照合できます。';
   if(!correction){
-    $('compare-note').textContent=lockedNew ? messages.new_attempted :
+    $('compare-note').textContent=lockedNew ? lockedNew :
       mode==='new' ? '新規登録の案内ページか、空の基本情報画面を開いてください。' :
       pendingInstitutions ? '管理情報等の入力画面を開いたまま、差分の確認・再照合へ進んでください。' :
       '対象の下書きで「フォームの選択」画面を開いてください。';
   }
   $<HTMLButtonElement>('stop').disabled=!busy;
   $('stop').hidden=!busy;
-  $('next').hidden=busy || !loaded || lockedNew;
+  $('next').hidden=busy || !loaded || !!lockedNew;
   $('discard').hidden=!loaded;
   $('file').hidden=loaded;
   document.querySelector<HTMLLabelElement>('label[for=file]')!.hidden=loaded;
@@ -155,7 +171,7 @@ function pendingCount() {
 }
 function filterNote(count:number) {
   if(activeErrors().length && pendingOnly && !count) {
-    $('filter-note').textContent='Wordの要確認はありません。UMINの指摘は上部の「UMIN 入力エラー」から確認できます。';
+    $('filter-note').textContent='Wordの要確認はありません。上部の「UMIN」から指摘と修正状況を確認できます。';
     return;
   }
   $('filter-note').textContent=!pendingOnly ? 'すべての転記対象と照合用の基本情報を表示しています。' :
@@ -171,6 +187,8 @@ function reviewStatus(invalidated=false) {
     correction?'パネルで修正後、この画面のまま再照合してください。':
     activeErrors().length?'Wordの要確認 0件。UMINの指摘を確認し、事前照合してください。':'Wordの要確認 0件。事前照合へ進めます。';
   showErrors();
+  const lockedNew=newLockReason();
+  if(lockedNew){progress(lockedNew);return;}
   progress((invalidated?'内容が変わったため、再照合が必要です。':'')+note);
 }
 function filterFields(only:boolean) {
@@ -210,27 +228,45 @@ function activeErrors() {
 function showErrors() {
   const box=$('input-errors'), records=activeErrors();
   const count=$<HTMLButtonElement>('umin-count');
-  count.textContent='UMIN 入力エラー '+records.length+'件';
-  count.disabled=busy || !records.length;
-  count.classList.toggle('has-errors',!!records.length);
+  const stop=$('stop-context');
+  const unidentified=!records.length && !stop.hidden && stop.hasAttribute('data-unidentified') &&
+    (mode==='resume' || stop.dataset.form==='basic');
+  const waiting=records.filter(r=>r.state==='reviewed');
+  const pending=records.filter(r=>r.state!=='reviewed');
+  const ready=waiting.length>0 && !pending.length;
+  count.textContent=unidentified?'UMIN 項目未特定':
+    pending.some(r=>r.state==='unknown')?'UMIN 保存結果不明':
+    ready?'UMIN 保存待ち '+waiting.length+'件':'UMIN 入力エラー '+pending.length+'件';
+  count.disabled=busy || (!records.length && !unidentified);
+  count.classList.toggle('has-errors',!!pending.length || unidentified);
+  count.setAttribute('aria-controls',unidentified?'stop-context':'input-errors');
   box.replaceChildren();box.hidden=!records.length;
   for(const field of document.querySelectorAll<HTMLElement>('[data-umin-error]')){
     delete field.dataset.uminError;field.querySelector('.umin-note')?.remove();
   }
   if(!records.length)return;
-  const heading=node('h3','UMINの入力エラー '+records.length+'件');
+  const heading=node('h3',ready?'UMINへの保存待ち '+waiting.length+'件':'UMINの指摘 '+pending.length+'件');
   heading.tabIndex=-1;box.append(heading);
-  if(correction){
-    box.append(node('p','保存前に停止しました。パネルで修正してください。「フォームの選択」で戻ると未保存の入力が破棄されます。','issue'));
+  const canReview=ready && document.querySelector('#review input[type=checkbox]');
+  if(ready){
+    box.append(node('p',canReview?'修正内容を照合しました。差分を確認し、承認してから保存してください。':'修正した項目はまだ保存していません。「3 照合」で最新の内容を確認してください。','notice'));
+  }else if(pending.some(r=>r.state==='unknown')){
+    box.append(node('p','保存結果が不明です。再送せず、同じ下書きの保存状態を確認してください。','issue'));
+  }else if(correction){
+    box.append(node('p','保存前に停止しました。パネルで修正し、再照合してください。「フォームの選択」で戻るとUMINの未保存の入力は破棄されます。','issue'));
   }else{
     box.append(node('p','前回の指摘が残っています。該当フォームを選び、修正後に保存内容を再照合してください。','hint'));
   }
-  for(const record of records){
-    const {form,issue}=record;
+  const reviewed=node('details','','reviewed-errors');
+  reviewed.append(node('summary','修正を照合済み・保存待ち '+waiting.length+'件'));
+  for(const record of [...pending,...waiting]){
+    const {form,issue,state}=record;
     const field=$('field-'+issue.name)?.closest<HTMLElement>('.field');
     if(field && !field.dataset.uminError){
-      field.dataset.uminError='true';
-      field.querySelector('.field-head')!.after(node('p','UMINの指摘　'+validationMessages[issue.code],'issue umin-note'));
+      field.dataset.uminError=state;
+      const message=state==='reviewed'?'UMINの指摘を修正済み・保存待ち':state==='unknown'?'UMINの保存結果を確認してください。':
+        'UMINの指摘　'+validationMessages[issue.code];
+      field.querySelector('.field-head')!.after(node('p',message,(state==='reviewed'?'notice':'issue')+' umin-note'));
     }
     const live=correction?.error;
     const locate=live?.form===form && live.page.inputErrors?.some(i=>i.name===issue.name) ? async()=>{
@@ -243,19 +279,26 @@ function showErrors() {
     if(!$('field-'+issue.name) || (correction && correction.error.form!==form)){
       item.querySelector('button')!.replaceWith(node('p',correction?'現在のフォームを修正後に選択できます。':'「今回の転記対象」で'+names[form]+'を選んでください。','hint'));
     }
-    box.append(item);
+    (state==='reviewed'?reviewed:box).append(item);
   }
-  if(correction){
-    const recheck=node('button','修正内容を再照合（保存しません）','primary');
+  if(waiting.length)box.append(reviewed);
+  if(canReview){
+    const changes=node('button','差分を確認する','primary');
+    changes.onclick=()=>{visit('compare',false);focusAt($('review').querySelector('h3')!);};
+    box.append(changes);
+  }else if(correction || records.some(r=>r.form==='basic' || selectedForms.includes(r.form))){
+    const recheck=node('button',correction?'修正内容を再照合（保存しません）':'保存内容を再照合（保存しません）','primary');
     recheck.onclick=preflight;
-    box.append(recheck,node('p',mode==='new'
+    box.append(recheck);
+    if(correction)box.append(node('p',mode==='new'
       ? '科学的試験名を変更する場合はUMINで基本情報を手動保存し、同じタブのフォーム選択画面で再照合してください。'
-      : 'UMINで直接修正した場合は、個別保存を確認してから同じ下書きのフォーム選択画面で再照合してください。','hint'));
+      : 'フォーム選択に戻った場合も、同じタブで再照合してください。UMINで直接直した場合は、先に個別保存を確認してください。','hint'));
   }
 }
 $('umin-count').onclick=()=>{
-  visit('edit',false);
-  focusAt($('input-errors').querySelector('h3')!);
+  const target=$('umin-count').getAttribute('aria-controls')!;
+  visit(target==='stop-context'?'save':'edit',false);
+  focusAt($(target).querySelector('h3')!);
 };
 $('word-count').onclick=()=>{
   filterFields(true);visit('edit',false);
@@ -291,7 +334,7 @@ function render(invalidated=false) {
     const summary=node('summary',heading());group.append(summary);
     for(const unit of reviewUnits(relevant)) {
       const field=renderUnit(unit,()=>{
-        const stale=invalidate();
+        const stale=invalidate(false,unit);
         summary.textContent=heading();
         visit('edit',false);
         reviewStatus(stale);
@@ -335,6 +378,8 @@ function recordStop(reason:unknown){
   if(step==='save')for(const record of uminErrors)if(record.form===form)record.state='unknown';
   displayStop(context,form,step,errorText(reason),status);
   context.dataset.form=form;
+  context.dataset.step=step;
+  context.toggleAttribute('data-unidentified',reason instanceof Stop && reason.code==='unidentified_input');
 }
 
 function reconcile(form:string,saved:Page,patch:Patch,canResolve:boolean){
@@ -403,7 +448,7 @@ async function job(action:()=>Promise<void>) {
       focusErrors=true;
     }
     if(!(reason instanceof InputRejected) && !controller.signal.aborted)recordStop(reason);
-    if (!correction && entries.length && (!(reason instanceof Stop) || ['server_busy_page','connection_lost','timeout_no_retry','wrong_phase','new_attempted','start_at_menu','outside_scope','stale_page'].includes(reason.code))) {
+    if (!correction && entries.length && (!(reason instanceof Stop) || ['server_busy_page','connection_lost','timeout_no_retry','wrong_phase','unidentified_input','new_attempted','start_at_menu','outside_scope','stale_page'].includes(reason.code))) {
       $<HTMLDetailsElement>('recovery').open=true;
       visit('save',false);
       focusAt(!$('stop-context').hidden ? $('stop-context').querySelector('h3')! :
@@ -541,6 +586,7 @@ async function preflight() { await job(async()=>{
       }
     }
     reconcile('basic',inspected.basic,{},true);
+    if($('stop-context').dataset.form==='basic')$('stop-context').hidden=true;
     if(inspected.management){
       track('management','institution');
       for(const [name,kind] of [['sponsor_nm','sponsors'],['fund_nm','funds']] as const){
@@ -548,6 +594,8 @@ async function preflight() { await job(async()=>{
         progress('管理情報等：機関の「その他」を選択・照合中');
         inspected.management=await selectOtherInstitution(transport,target,inspected.management,kind as InstitutionKind,controller.signal);
       }
+      const stop=$('stop-context');
+      if(stop.dataset.step==='institution' && inspected.management.fields.every(f=>!f.readOnly || String(f.value).trim()))stop.hidden=true;
     }
     baseline=inspected;
   }
@@ -592,9 +640,10 @@ async function preflight() { await job(async()=>{
   const recheck=node('button','選択を反映して再照合（保存しません）','primary');
   recheck.hidden=true;recheck.onclick=preflight;
   const {erased,changed}=renderChanges(review,changes,(name,eraseKey)=>{
+    const unit=reviewUnits(entries).find(group=>group.some(e=>e.field.name===name))!;
+    reopenReviewed(unit);
     if(eraseKey)erasures.add(eraseKey);
     else {
-      const unit=reviewUnits(entries).find(group=>group.some(e=>e.field.name===name))!;
       for(const e of unit)e.keep=true;
     }
     // Invalidate the executable plan immediately, leaving the list in place for more choices.
@@ -621,7 +670,7 @@ async function preflight() { await job(async()=>{
     $('next').textContent=approved.checked?'保存へ':'差分へ';
     progress(approved.checked?'保存内容を確認済みです。実行するには保存ボタンを押してください。':'差分を確認してください。');
   };
-  progress(erased?`消去予定が${erased}件あります。差分を確認してください。`:'事前照合が完了しました。差分を確認してください。');
+  progress(erased?`消去予定が${erased}件あります。差分を確認してください。`:'差分を照合しました。まだ保存していません。内容を確認してください。');
 });}
 $('preflight').onclick=preflight;
 $('run').onclick=()=>void job(async()=>{
