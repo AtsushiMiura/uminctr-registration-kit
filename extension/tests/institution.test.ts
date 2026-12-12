@@ -34,6 +34,33 @@ test('an unfinished popup stops after five seconds without selecting or reopenin
  await stopped;
  assert.equal(opens,1);assert.equal(inspections,0);assert.equal(removed,true);
 });
+test('a complete initial blank tab waits for the exact committed picker URL and clicks once',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:0});
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ for(const kind of ['sponsors','funds'] as const){
+  const page=input('management'),target={tabId:1,receipt,scientificTitle:title};
+  const url='https://center6.umin.ac.jp/cgi-bin/ctr_test/ctr_estab_list.cgi?par='+kind;
+  const states=[{}, {url:''}, {url:'about:blank',pendingUrl:url}, {url,pendingUrl:url}, {url}];
+  let created:(tab:any)=>void=()=>{},opens=0,clicks=0,removed=false;
+  Object.assign(globalThis,{chrome:{tabs:{
+    onCreated:{addListener:(fn:any)=>{created=fn;},removeListener:()=>{removed=true;}},
+    get:async(id:number)=>({id,openerTabId:1,status:'complete',...states.shift()}),
+  },scripting:{executeScript:async()=>{
+    clicks++;
+    page.fields.find(f=>f.name===(kind==='sponsors'?'sponsor_nm':'fund_nm'))!.value='その他';
+    return [{result:true}];
+  }}}});
+  const port={read:async()=>structuredClone(page),request:async()=>{opens++;created({id:2});},navigate:async()=>page};
+  const result=selectOtherInstitution(port,target,structuredClone(page),kind,new AbortController().signal);
+  await Promise.all([result,(async()=>{
+   await settle();
+   for(let i=0;i<4;i++){
+    assert.equal(clicks,0);t.mock.timers.tick(150);await settle();
+   }
+  })()]);
+  assert.equal(removed,true);assert.equal(opens,1);assert.equal(clicks,1);assert.equal(states.length,0);
+ }
+});
 test('opening selects the exact institution button and rejects duplicate or changed controls',()=>{
  for(const reason of ['valid','duplicate','changed']){
   const control=`<input type="button" value="機関選択" onclick='open_estab("sponsors");'>`;
@@ -102,5 +129,26 @@ test('an unrelated destination or multiple new candidates never triggers selecti
   const port={read:async()=>page,request:async()=>{created({id:2});if(multiple)created({id:3});},navigate:async()=>page};
   await assert.rejects(selectOtherInstitution(port,target,page,'sponsors',new AbortController().signal),/institution_popup_ambiguous/);
   assert.equal(clicks,0);assert.equal(removed,true);
+ }
+});
+test('selection stops for a pending redirect, changed opener, second candidate or expired deadline',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:0});
+ const url='https://center6.umin.ac.jp/cgi-bin/ctr_test/ctr_estab_list.cgi?par=sponsors';
+ for(const reason of ['second','deadline','redirect','parent']){
+  const page=input('management'),target={tabId:1,receipt,scientificTitle:title};
+  let created:(tab:any)=>void=()=>{},opens=0,clicks=0;
+  Object.assign(globalThis,{chrome:{tabs:{
+   onCreated:{addListener:(fn:any)=>{created=fn;},removeListener:()=>{}},
+   get:async(id:number)=>({id,status:'complete',url,openerTabId:reason==='parent'?9:1,
+    pendingUrl:reason==='redirect'?'https://example.invalid/':undefined}),
+  },scripting:{executeScript:async()=>{clicks++;return [{result:'server_busy'}];}}}});
+  const port={request:async()=>{opens++;created({id:2});},navigate:async()=>page,read:async()=>{
+    if(reason==='second')created({id:3});
+    if(reason==='deadline')t.mock.timers.tick(5000);
+    return page;
+  }};
+  await assert.rejects(selectOtherInstitution(port,target,page,'sponsors',new AbortController().signal),
+    reason==='deadline'?/institution_popup_incomplete/:/institution_popup_ambiguous/);
+  assert.equal(opens,1);assert.equal(clicks,0);
  }
 });

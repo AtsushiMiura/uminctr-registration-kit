@@ -144,6 +144,8 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
    get('preflight').click();await settle();
    assert.equal(get('stop-context').hidden,false);
    assert.match(get('stop-context').textContent!,/機関の選択/);
+   assert.match(get('stop-context').textContent!,/研究費提供組織/);
+   assert.match(get('status').textContent!,/研究費提供組織/);
    assert.equal(doc.querySelector('#review input'),null);
    const institution=get('field-fund_nm');
    institution.value='manual';institution.dispatchEvent(new w.Event('change'));
