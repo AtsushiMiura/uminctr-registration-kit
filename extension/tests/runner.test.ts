@@ -34,7 +34,9 @@ class Fake implements BrowserPort {
 test('preflight never fills or saves; complete run stops at menu',async()=>{
  const port=new Fake(); const before=await inspectAll(port,target,['basic'],signal(),()=>{});
  assert.deepEqual(port.log,['open','menu']); port.log=[];
- await runAll(port,target,before,{basic:{titlej:'架空タイトル'}},signal(),()=>{});
+ const stages:string[]=[];
+ await runAll(port,target,before,{basic:{titlej:'架空タイトル'}},signal(),()=>{},undefined,(id,state)=>stages.push(id+' '+state));
+ assert.deepEqual(stages,['basic editing','basic saving','basic saved']);
  assert.deepEqual(port.log,['open','fill','confirm','save','menu']); assert.equal(port.page.phase,'menu');
 });
 test('identical values do not save; wrong trial and final pages do not mutate',async()=>{
@@ -59,7 +61,9 @@ test('confirmation mismatch and uncertain save never trigger a save retry',async
  await assert.rejects(runAll(port,target,{basic:input()},{basic:{titlej:'架空'}},signal(),()=>{}),/verification_failed/);
  assert.equal(port.log.includes('save'),false);
  const other=new Fake();other.uncertain=true;
- await assert.rejects(runAll(other,target,{basic:input()},{basic:{titlej:'架空'}},signal(),()=>{}),/response lost/);
+ const stages:string[]=[];
+ await assert.rejects(runAll(other,target,{basic:input(),purpose:input('purpose')},{basic:{titlej:'架空'},purpose:{}},signal(),()=>{},undefined,(id,state)=>stages.push(id+' '+state)),/response lost/);
+ assert.deepEqual(stages,['basic editing','basic saving']);
  assert.equal(other.log.filter(x=>x==='save').length,1);assert.equal(other.log.at(-1),'save');
 });
 test('abort prevents next navigation; production, foreign and final URLs are rejected',async()=>{
@@ -101,7 +105,9 @@ test('only unsaved picker changes require confirmation and one save',async()=>{
   if(!changed)for(const field of saved.fields.filter(f=>f.readOnly))field.value='その他';
   port.page=structuredClone(saved);
   for(const field of port.page.fields.filter(f=>f.readOnly))field.value='その他';
-  await runAll(port,target,{management:await port.read()},{management:{}},signal(),()=>{},saved);
+  const stages:string[]=[];
+  await runAll(port,target,{management:await port.read()},{management:{}},signal(),()=>{},saved,(_,state)=>stages.push(state));
+  assert.deepEqual(stages,changed?['editing','saving','saved']:['editing','unchanged']);
   assert.deepEqual(port.log,changed?['confirm','save','menu']:['menu']);
  }
 });
