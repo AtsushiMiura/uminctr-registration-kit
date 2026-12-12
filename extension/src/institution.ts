@@ -10,7 +10,7 @@ export function institutionOpenButton(kind:InstitutionKind):HTMLInputElement {
   return matches[0];
 }
 // Self-contained: Chrome serializes this function into the newly opened popup.
-export function otherInstitutionButton(kind:InstitutionKind,receipt:string,title:string,base='https://center6.umin.ac.jp/cgi-bin/ctr_test/'): true | 'server_busy' {
+export function otherInstitutionButton(kind:InstitutionKind,receipt:string,title:string,base='https://center6.umin.ac.jp/cgi-bin/ctr_test/',deadline=Infinity): true | 'server_busy' {
   const fail=()=>{throw new Error('institution_manual');};
   if(!['https://center6.umin.ac.jp/cgi-bin/ctr_test/','https://center6.umin.ac.jp/cgi-bin/ctr/'].includes(base))fail();
   if(!['sponsors','funds'].includes(kind) || location.href!==base+'ctr_estab_list.cgi?par='+kind)fail();
@@ -24,6 +24,7 @@ export function otherInstitutionButton(kind:InstitutionKind,receipt:string,title
   const rows=[...document.querySelectorAll('tr')].filter(row=>row.cells[0]?.textContent?.trim()==='その他');
   const buttons=rows.flatMap(row=>[...row.querySelectorAll<HTMLInputElement>('input[type="button"]')]).filter(b=>b.value==='機関選択');
   if(buttons.length!==1 || buttons[0].disabled || !buttons[0].getClientRects().length || buttons[0].getAttribute('onclick')!=='SetEstab("S0000-00000000", "その他");')fail();
+  if(Date.now()>=deadline)fail();
   buttons[0].click();
   return true;
 }
@@ -40,42 +41,54 @@ export async function selectOtherInstitution(port:BrowserPort,target:Target,befo
   const onCreated=(tab:chrome.tabs.Tab)=>{if((tab.openerTabId===undefined || tab.openerTabId===target.tabId) && tab.id!==undefined)opened.push(tab.id);};
   chrome.tabs.onCreated.addListener(onCreated);
   const deadline=Date.now()+5000;
+  let clicked=false;
+  const expired=()=>new Stop(clicked?'institution_selection_unverified':opened.length?'institution_popup_incomplete':'institution_popup_missing');
+  const limit=new AbortController();
+  const active=AbortSignal.any([signal,limit.signal]);
+  const timer=setTimeout(()=>limit.abort(expired()),deadline-Date.now());
+  const stopped=new Promise<never>((_,reject)=>active.addEventListener('abort',()=>reject(active.reason),{once:true}));
+  // Chrome APIs and the transport can take longer than our total allowance.
+  // A late reply must never advance the selection or count as verification.
+  async function within<T>(pending:Promise<T>){
+    const result=await Promise.race([pending,stopped]);
+    active.throwIfAborted();
+    if(Date.now()>=deadline)throw expired();
+    return result;
+  }
   try {
-    await port.request('open-institution',{before,target,form:'management',institution:kind},signal);
-    let clicked=false;
+    await within(port.request('open-institution',{before,target,form:'management',institution:kind,deadline},active));
     while(Date.now()<deadline){
-      signal.throwIfAborted();
+      active.throwIfAborted();
       if(opened.length>1)throw new Stop('institution_popup_ambiguous');
       if(!clicked && opened.length===1){
-        const popup=await chrome.tabs.get(opened[0]);
+        const popup=await within(chrome.tabs.get(opened[0]));
         // A newly created tab may report "complete" for the initial blank
         // document. Never inject into it or rely on a pending destination.
         if(popup.id!==opened[0] || (popup.openerTabId!==undefined && popup.openerTabId!==target.tabId) ||
            [popup.url,popup.pendingUrl].some(url=>url && url!=='about:blank' && url!==destination))throw new Stop('institution_popup_ambiguous');
         if(popup.status==='complete' && popup.url===destination && !popup.pendingUrl){
-          const current=await port.read();assertTarget(current,target);assertUnchanged(before,current);
-          signal.throwIfAborted();
+          const current=await within(port.read());assertTarget(current,target);assertUnchanged(before,current);
+          active.throwIfAborted();
           if(opened.length!==1)throw new Stop('institution_popup_ambiguous');
           if(Date.now()>=deadline)break;
           // Mark consumed before clicking. A closed popup may prevent a reply;
           // the authoritative result is the re-read parent field below.
           clicked=true;
-          let result:chrome.scripting.InjectionResult<true | 'server_busy'>[] | undefined;
-          try {result=await chrome.scripting.executeScript({target:{tabId:popup.id},world:'ISOLATED',func:otherInstitutionButton,args:[kind,target.receipt,target.scientificTitle,BASE]});}
-          catch {/* Never retry a selection; verify the parent or stop. */}
+          const result=await within(chrome.scripting.executeScript({target:{tabId:popup.id},world:'ISOLATED',
+            func:otherInstitutionButton,args:[kind,target.receipt,target.scientificTitle,BASE,deadline]}).catch(()=>undefined));
           if(result?.some(r=>r.result==='server_busy'))throw new Stop('server_busy');
         }
       }
       if(clicked){
-        const after=await port.read();assertTarget(after,target);assertInput(after,'management');
+        const after=await within(port.read());assertTarget(after,target);assertInput(after,'management');
         if(after.documentId!==before.documentId)throw new Stop('stale_page');
         if(after.fields.find(f=>f.name===name)?.value==='その他'){
           const expected=structuredClone(before);expected.fields.find(f=>f.name===name)!.value='その他';
           clean(valueDifferences(expected,after));return after;
         }
       }
-      await new Promise(resolve=>setTimeout(resolve,150));
+      await within(new Promise(resolve=>setTimeout(resolve,Math.min(150,deadline-Date.now()))));
     }
-    throw new Stop(clicked?'institution_selection_unverified':opened.length?'institution_popup_incomplete':'institution_popup_missing');
-  } finally {chrome.tabs.onCreated.removeListener(onCreated);}
+    throw expired();
+  } finally {clearTimeout(timer);chrome.tabs.onCreated.removeListener(onCreated);}
 }

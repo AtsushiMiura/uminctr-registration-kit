@@ -30,9 +30,45 @@ test('an unfinished popup stops after five seconds without selecting or reopenin
  await settle();
  for(let i=0;i<33;i++){t.mock.timers.tick(150);await settle();}
  assert.equal(Date.now(),4950);assert.equal(removed,false);
- t.mock.timers.tick(150); // first poll after the deadline
+ t.mock.timers.tick(50);await settle();
+ assert.equal(removed,true,'stop at the deadline, before the next 150 ms poll');
  await stopped;
  assert.equal(opens,1);assert.equal(inspections,0);assert.equal(removed,true);
+});
+test('the five-second picker limit includes tab lookup, injection and both parent reads',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:0});
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ for(const stall of ['open','tab','before','injection','after']){
+  const page=input('management'),target={tabId:1,receipt,scientificTitle:title};
+  let release!:()=>void;
+  const delayed=new Promise<void>(resolve=>{release=resolve;});
+  let created:(tab:any)=>void=()=>{},removed=false,reads=0,clicks=0;
+  Object.assign(globalThis,{chrome:{tabs:{
+   onCreated:{addListener:(fn:any)=>{created=fn;},removeListener:()=>{removed=true;}},
+   get:async(id:number)=>{
+    if(stall==='tab')await delayed;
+    return {id,status:'complete',url:'https://center6.umin.ac.jp/cgi-bin/ctr_test/ctr_estab_list.cgi?par=sponsors'};
+   },
+  },scripting:{executeScript:async()=>{
+   clicks++;
+   if(stall==='injection')await delayed;
+   field.value='その他';
+   return [{result:true}];
+  }}}});
+  const field=page.fields.find(f=>f.name==='sponsor_nm')!;
+  const port={request:async()=>{if(stall==='open')await delayed;created({id:2});},
+   read:async()=>{if(stall===(++reads===1?'before':'after'))await delayed;return structuredClone(page);},
+   navigate:async()=>page};
+  const clicked=['injection','after'].includes(stall);
+  const code=clicked?/institution_selection_unverified/:stall==='open'?/institution_popup_missing/:/institution_popup_incomplete/;
+  const stopped=assert.rejects(selectOtherInstitution(port,target,structuredClone(page),'sponsors',new AbortController().signal),code);
+  await settle();t.mock.timers.tick(4999);await settle();
+  assert.equal(removed,false,stall);
+  t.mock.timers.tick(1);await settle();
+  assert.equal(removed,true,stall);
+  release();await stopped;await settle();
+  assert.equal(clicks,clicked?1:0,stall);
+ }
 });
 test('a complete initial blank tab waits for the exact committed picker URL and clicks once',async t=>{
  t.mock.timers.enable({apis:['Date','setTimeout'],now:0});
@@ -81,6 +117,8 @@ test('other selection clicks the unique observed button in the bound popup',asyn
   Object.assign(globalThis,{window:popup.window,document:popup.window.document,location:popup.window.location});
   popup.window.HTMLElement.prototype.getClientRects=()=>[{width:10,height:10}] as any;
   let clicks=0;popup.window.document.querySelector('input')!.addEventListener('click',()=>clicks++);
+  assert.throws(()=>otherInstitutionButton(kind,id,title,base,Date.now()),/institution_manual/);
+  assert.equal(clicks,0,'a delayed injection cannot click after the deadline');
   assert.equal(otherInstitutionButton(kind,id,title,base),true);
   await new Promise(r=>setTimeout(r,5));assert.equal(clicks,1);
   popup.window.close();parent.window.close();
