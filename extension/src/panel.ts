@@ -12,7 +12,7 @@ import {Transport} from './transport';
 import {inspectAll, runAll, inspectNew, createNew, type Baselines, type SaveStage, type Operation} from './runner';
 import {planPatch,sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {BASE,ENVIRONMENT_LABEL,PRODUCTION,assertTarget,assertInput} from './policy';
-import {selectOtherInstitution,type InstitutionKind} from './institution';
+import {selectOtherInstitution} from './institution';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const messages: Record<string,string> = {
  new_title_changed:'新規の科学的試験名は対象の照合に使います。変更する場合はUMINで基本情報を手動保存し、同じタブでフォーム選択画面を開いて再照合してください。',
@@ -69,7 +69,7 @@ let uminErrors:UminError[]=[];
 // Only the fields found blank in the last comparison, never an executable plan.
 let requiredGaps:Entry[]=[];
 const stillBlank=()=>requiredGaps.filter(e=>e.keep || blank(e.value));
-let operation:{form:string;step:Operation|'institution'}|undefined;
+let operation:{form:string;step:Operation|'institution';field?:string}|undefined;
 let lastStage:SaveStage|undefined;
 function track(form:string,step:Operation|'institution'){operation={form,step};}
 let pendingInstitutions: {target:Target;baseline:Baselines} | undefined;
@@ -82,7 +82,11 @@ const progress = (text:string) => {
   $('status').textContent=text;
   $('status').scrollTop=0;
 };
-function errorText(error: unknown) {return error instanceof DOMException && error.name === 'AbortError' ? '停止しました。保存済みの内容は取り消されません。' : messages[error instanceof Stop ? error.code : 'operation_failed'] || messages.operation_failed;}
+function errorText(error: unknown) {
+  if(error instanceof DOMException && error.name==='AbortError')return '停止しました。保存済みの内容は取り消されません。';
+  const message=messages[error instanceof Stop ? error.code : 'operation_failed'] || messages.operation_failed;
+  return operation?.field?`「${operation.field}」　${message}`:message;
+}
 // Chrome may expose only the first line of a focused multiline field.
 const viewport=document.querySelector('main')!;
 viewport.addEventListener('focusin',event=>{
@@ -620,12 +624,15 @@ async function preflight() { await job(async()=>{
     reconcile('basic',inspected.basic,{},true);
     if($('stop-context').dataset.form==='basic')$('stop-context').hidden=true;
     if(inspected.management){
-      track('management','institution');
       for(const [name,kind] of [['sponsor_nm','sponsors'],['fund_nm','funds']] as const){
-        if($<HTMLSelectElement>('field-'+name).value!=='other')continue;
-        progress('管理情報等：機関の「その他」を選択・照合中');
-        inspected.management=await selectOtherInstitution(transport,target,inspected.management,kind as InstitutionKind,controller.signal);
+        const select=$<HTMLSelectElement>('field-'+name);
+        if(select.value!=='other')continue;
+        const field=select.labels[0].textContent!;
+        operation={form:'management',step:'institution',field};
+        progress(`${field}の「その他」を選択・照合中`);
+        inspected.management=await selectOtherInstitution(transport,target,inspected.management,kind,controller.signal);
       }
+      track('management','inspect');
       const stop=$('stop-context');
       if(stop.dataset.step==='institution' && inspected.management.fields.every(f=>!f.readOnly || String(f.value).trim()))stop.hidden=true;
     }
