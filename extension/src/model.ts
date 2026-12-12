@@ -1,4 +1,5 @@
 export type Value = string | string[];
+export const blank=(v:Value)=>typeof v==='string'?!v.trim():!v.length;
 export type Patch = Record<string, Value>;
 export const formNames: Record<string,string> = {basic:'基本情報',purpose:'目的',design:'試験デザイン',management:'管理情報等',results:'結果等',progress:'進捗等'};
 export interface Field {

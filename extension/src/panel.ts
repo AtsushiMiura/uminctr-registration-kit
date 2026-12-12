@@ -1,8 +1,8 @@
 import {correctionPlan,checkCorrection,type Correction} from './correction';
 import {parseConverted, forms} from './parser';
-import {suggestNames,reviewCount,reviewUnits,personName} from './review';
+import {suggestNames,reviewCount,reviewUnits} from './review';
 import {renderUnit,node,fieldLabel,validationMessages} from './editor';
-import {changesFor,renderChanges} from './changes';
+import {changesFor,draftPatch,renderChanges} from './changes';
 import type {Converted} from './docx';
 const MAX_FILE = 10 * 1024 * 1024;
 import {Stop, InputRejected, fail, formNames as names, type Entry, type Patch, type Target, type NewTarget} from './model';
@@ -58,6 +58,8 @@ let correction:Correction|undefined;
 let pendingInstitutions: {target:Target;baseline:Baselines} | undefined;
 const steps=['start','edit','compare','save'];
 let pendingOnly=true;
+const erasures=new Set<string>();
+let decisionsPending=false;
 const progress = (text:string) => {
   $('status').classList.remove('status-error');
   $('status').textContent=text;
@@ -89,7 +91,9 @@ function visit(step:string, move=true) {
 for(const button of document.querySelectorAll<HTMLButtonElement>('nav button')) {
   button.onclick=()=>visit(button.dataset.step!);
 }
-function invalidate() {
+function invalidate(rechecking=false) {
+  if(!rechecking)erasures.clear();
+  decisionsPending=false;
   const reviewed=!!$('review').childElementCount;
   if(correction)$('input-errors').hidden=false;
   baseline={}; patches={}; $('review').replaceChildren();
@@ -200,6 +204,7 @@ function nextPending() {
   } else visit('compare');
 }
 $('next').onclick=()=> {
+  if(decisionsPending){void preflight();return;}
   if(document.querySelector('#review input:checked'))visit('save');
   else if($('review').childElementCount)focusAt($('review').querySelector('h3')!);
   else if(!selectedForms.length)visit('edit');
@@ -317,7 +322,7 @@ $<HTMLInputElement>('file').onchange=()=>{
   }).then(()=>{if(entries.length)visit('edit');});
 };
 async function preflight() { await job(async()=>{
-  invalidate();
+  invalidate(true);
   visit('compare',false);
   $('next').textContent='照合へ';
   $<HTMLDetailsElement>('recovery').open=false;
@@ -408,8 +413,8 @@ async function preflight() { await job(async()=>{
   const warnings=node('details','','help');
   let errors=0;
   for (const form of selectedForms) {
-    const patch:Patch={};
-    for(const e of entries.filter(e=>e.form===form&&!e.keep))patch[e.field.name]=e.value;
+    const saved=correction?.saved ?? (form==='management'?pendingInstitutions?.baseline.management:undefined);
+    const {patch,choices}=draftPatch(entries.filter(e=>e.form===form),saved??baseline[form],erasures);
     const repair=correction && correctionPlan(correction,patch);
     patches[form]=repair?.patch ?? patch;
     const plan=planPatch(baseline[form],form,patches[form]);
@@ -429,22 +434,33 @@ async function preflight() { await job(async()=>{
         review.append(node('p',`${fieldLabel(field)}。開いている管理情報画面で機関を選び、移動せずに再照合してください。`,'issue'));
       }
     }
-    changes.push(...changesFor(form,baseline[form],patch,correction?.saved ?? (form==='management'?pendingInstitutions?.baseline.management:undefined)));
+    changes.push(...changesFor(form,baseline[form],patch,saved,choices));
   }
   if(warnings.childElementCount) {
     warnings.prepend(node('summary',`入力上の注意 ${warnings.childElementCount}件`));
     review.append(warnings);
   }
-  const {erased,changed}=renderChanges(review,changes,name=>{
-    const unit=reviewUnits(entries).find(group=>group.some(e=>e.field.name===name))!;
-    for (const e of unit) {
-      e.keep=true;
-      if(personName.test(name))e.resolved=false;
+  const notice=node('p','','notice');
+  notice.hidden=true;review.append(notice);
+  const recheck=node('button','選択を反映して再照合（保存しません）','primary');
+  recheck.hidden=true;recheck.onclick=preflight;
+  const {erased,changed}=renderChanges(review,changes,(name,eraseKey)=>{
+    if(eraseKey)erasures.add(eraseKey);
+    else {
+      const unit=reviewUnits(entries).find(group=>group.some(e=>e.field.name===name))!;
+      for(const e of unit)e.keep=true;
     }
-    invalidate();render(true);
-    if(personName.test(name))jumpTo(name);
-    else visit('compare');
+    // Invalidate the executable plan immediately, leaving the list in place for more choices.
+    decisionsPending=true;baseline={};patches={};
+    review.querySelector(':scope > label')?.remove();
+    $<HTMLButtonElement>('run').disabled=true;
+    render(true);visit('compare',false);
+    notice.textContent='再照合前の差分です。続けてほかの項目も選べます。';
+    recheck.hidden=notice.hidden=false;
+    $('next').textContent='再照合';
+    progress('選択を変更しました。まとめて再照合してください。');
   });
+  review.append(recheck);
   $('next').textContent='差分へ';
   focusAt(heading);
   if(errors){progress(`${errors}件の問題があります。該当欄を確認してください。`);return;}
@@ -462,12 +478,13 @@ async function preflight() { await job(async()=>{
 });}
 $('preflight').onclick=preflight;
 $('run').onclick=()=>void job(async()=>{
-  if(!transport||!target||!Object.keys(baseline).length||!document.querySelector('#review input:checked'))fail('preflight_required');
+  if(decisionsPending||!transport||!target||!Object.keys(baseline).length||!document.querySelector('#review input:checked'))fail('preflight_required');
   $('run').setAttribute('disabled','');
   // A reviewed date can expire between approval and execution.
   if(pendingCount()){render();fail('unresolved');}
   $('input-errors').hidden=true;$('input-errors').replaceChildren();
   startRun();$('next').textContent='照合へ';
+  erasures.clear();
   const retry=correction;
   const savedOpenForm=retry?.saved ?? pendingInstitutions?.baseline.management;
   const before=baseline, patch=patches; baseline={};patches={};pendingInstitutions=undefined;$('review').replaceChildren();
@@ -523,7 +540,7 @@ function setStage(selection?:string[]) {
   $('run').textContent=mode==='new'?'基本情報を新規保存':'目的以降を一括入力';
   $('stage-note').textContent=mode==='new'?'最初に基本情報を保存し、同じ原稿で目的以降に進みます。':'保存済みの基本情報と原稿を照合し、目的以降を入力します。';
   $('compare-note').textContent=mode==='new'?'新規登録の案内ページか、空の基本情報画面を開いてください。':'対象の下書きで「フォームの選択」画面を開いてください。';
-  $('scope-note').textContent=mode==='new'?'保存後に受付番号が発行されます。':'基本情報は照合のみです。空欄も転記するため、残す項目は「維持」を選んでください。';
+  $('scope-note').textContent=mode==='new'?'保存後に受付番号が発行されます。':'基本情報は照合のみです。空欄はUMINの値を維持します。消去するときは差分で「維持」の項目を開いて選びます。';
   $('preflight').textContent=correction?'修正内容を再照合（保存しません）':'事前照合（保存しません）';
   if(correction) {
     $('compare-note').textContent='UMINの入力画面を開いたまま、パネルで修正してから再照合してください。';
