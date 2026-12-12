@@ -55,6 +55,10 @@ export function unitIssues(unit: Entry[]): {name:string;code:string}[] {
         (y && m && d && (date.getUTCMonth()!==+m-1 || date.getUTCDate()!==+d))) {
       return [{name:first.name,code:'invalid_calendar_date'}];
     }
+    if (first.name.startsWith('discldt_') && y && m && d) {
+      const todayJst = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0,10);
+      if (`${y}-${m}-${d}` < todayJst) return [{name:first.name,code:'past_disclosure_date'}];
+    }
     return [];
   }
   if (first.kind !== 'text') return [];

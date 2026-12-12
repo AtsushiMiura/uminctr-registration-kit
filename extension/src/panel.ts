@@ -4,7 +4,7 @@ import {renderUnit,node,fieldLabel,validationMessages} from './editor';
 import {changesFor,renderChanges} from './changes';
 import type {Converted} from './docx';
 const MAX_FILE = 10 * 1024 * 1024;
-import {Stop, fail, formNames as names, type Entry, type Patch, type Target, type NewTarget} from './model';
+import {Stop, InputRejected, fail, formNames as names, type Entry, type Patch, type Target, type NewTarget} from './model';
 import {Transport} from './transport';
 import {inspectAll, runAll, inspectNew, createNew, type Baselines, type SaveStage} from './runner';
 import {planPatch,sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
@@ -154,6 +154,29 @@ function jumpTo(name:string) {
   const box=control.closest<HTMLElement>('.field')!;
   showField(box.querySelector<HTMLElement>('input:enabled,textarea:enabled,select:enabled,button:enabled')!);
 }
+function showInputErrors(error:InputRejected) {
+  const box=$('input-errors'), problems=error.page.inputErrors!;
+  const heading=node('h3',names[error.form]+'の入力エラー '+problems.length+'件');
+  heading.tabIndex=-1;
+  box.replaceChildren(heading,node('p','このフォームは未保存です。「フォームの選択」で戻ると入力が破棄されます。'));
+  for(const problem of problems) {
+    const edit=node('button','パネルの該当欄へ');
+    edit.onclick=()=>jumpTo(problem.name);
+    const locate=node('button','UMINの該当欄を見る');
+    locate.onclick=async()=>{
+      if(busy || !transport || !target)return;
+      try {
+        await transport.request('focus-error',{before:error.page,target,form:error.form,name:problem.name});
+      } catch {progress('UMINの該当欄を表示できません。開いている画面を確認してください。');}
+    };
+    box.append(node('p',validationText(error.form,problem)),edit,locate);
+  }
+  box.hidden=false;
+  $<HTMLDetailsElement>('recovery').open=false;
+  visit('edit',false);focusAt(heading);
+  progress(heading.textContent+'。保存前に停止しました。');
+  $('status').classList.add('status-error');
+}
 function nextPending() {
   filterFields(pendingOnly);
   const fields=[...document.querySelectorAll<HTMLElement>('#editor [data-pending]')];
@@ -239,6 +262,7 @@ async function job(action:()=>Promise<void>) {
       row.textContent=row.dataset.stage==='saving'?'結果不明':'保存前に停止';
       row.className='status-error'; delete row.dataset.stage;
     }
+    if(reason instanceof InputRejected)showInputErrors(reason);
     if (entries.length && (!(reason instanceof Stop) || ['server_busy_page','connection_lost','timeout_no_retry','wrong_phase','new_attempted','start_at_menu','outside_scope','stale_page'].includes(reason.code))) {
       $<HTMLDetailsElement>('recovery').open=true;
       visit('save',false);
@@ -256,6 +280,7 @@ $<HTMLInputElement>('file').onchange=()=>{
   if(!file)return;
   void job(async()=>{
     transport?.disconnect(); transport=undefined; target=undefined; pendingInstitutions=undefined;
+    $('input-errors').replaceChildren();$('input-errors').hidden=true;
     entries=[]; invalidate(); $('editor').replaceChildren(); $('outcome').hidden=true;
     $('file-note').textContent='原稿は端末内で解析します。';
     $('results').replaceChildren();visit('start',false);
@@ -276,7 +301,7 @@ async function preflight() { await job(async()=>{
   $('next').textContent='照合へ';
   $<HTMLDetailsElement>('recovery').open=false;
   if(!selectedForms.length){visit('edit');fail('no_forms');}
-  if(pendingCount())fail('unresolved');
+  if(pendingCount()){render();fail('unresolved');}
   const title=entries.find(e=>e.field.name==='titlesj');
   if(!title || title.keep || typeof title.value!=='string' || !title.value.trim())fail('missing_title');
   if(mode==='new' && newAttempted)fail('new_attempted');
@@ -400,6 +425,9 @@ $('preflight').onclick=preflight;
 $('run').onclick=()=>void job(async()=>{
   if(!transport||!target||!Object.keys(baseline).length||!document.querySelector('#review input:checked'))fail('preflight_required');
   $('run').setAttribute('disabled','');
+  // A reviewed date can expire between approval and execution.
+  if(pendingCount()){render();fail('unresolved');}
+  $('input-errors').hidden=true;$('input-errors').replaceChildren();
   startRun();$('next').textContent='照合へ';
   const savedManagement=pendingInstitutions?.baseline.management;
   const before=baseline, patch=patches; baseline={};patches={};pendingInstitutions=undefined;$('review').replaceChildren();
