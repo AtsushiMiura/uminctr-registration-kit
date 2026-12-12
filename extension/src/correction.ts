@@ -37,6 +37,10 @@ export function correctionPlan({saved,error}:Correction, proposed:Patch) {
       }
     }
   }
-  const unresolved=error.page.inputErrors!.filter(issue=>!changed.has(group(issue.name)));
+  const unresolved=error.page.inputErrors!.filter(issue=>{
+    if(!issue.sectionGroup)return !changed.has(group(issue.name));
+    const anchor=error.page.fields.find(f=>f.name===issue.name)!;
+    return !error.page.fields.some(f=>f.section===anchor.section && f.heading===anchor.heading && changed.has(group(f.name)));
+  });
   return {patch,unresolved};
 }

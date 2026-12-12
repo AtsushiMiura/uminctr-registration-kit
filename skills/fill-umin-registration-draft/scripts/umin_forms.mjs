@@ -56,7 +56,12 @@ export function readDom() {
         seen.has('discldt_mm') && seen.has('discldt_dd')) {
       inputErrors.push({name, code:'past_disclosure_date'});
     } else if (['入力されていません。','選択されていません。','入力内容に誤りがあります。','入力された値が不正です。'].includes(message)) {
-      inputErrors.push({name, code:'invalid_input'});
+      // One heading can cover both languages. Point at a specific field only
+      // when the notice and the current values identify it unambiguously.
+      const missing = ['入力されていません。','選択されていません。'].includes(message)
+        ? fields.slice(-seen.size).filter(f => Array.isArray(f.value) ? !f.value.length : !clean(f.value)) : [];
+      if (missing.length === 1) inputErrors.push({name:missing[0].name, code:'invalid_input'});
+      else inputErrors.push({name, code:'invalid_input', ...(seen.size > 1 ? {sectionGroup:true} : {})});
     }
   }
   const heading = clean(document.querySelector('h1')?.textContent);

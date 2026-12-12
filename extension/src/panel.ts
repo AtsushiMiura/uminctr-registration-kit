@@ -13,6 +13,8 @@ import {BASE,ENVIRONMENT_LABEL,PRODUCTION,assertTarget,assertInput} from './poli
 import {selectOtherInstitution,type InstitutionKind} from './institution';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const messages: Record<string,string> = {
+ new_title_changed:'新規の科学的試験名は対象の照合に使います。変更する場合はUMINで基本情報を手動保存し、同じタブでフォーム選択画面を開いて再照合してください。',
+ resume_pending:'このタブは途中再開の管理情報等を表示中です。開始位置を「途中再開」に戻すと、この画面のまま再照合できます。',
  management_pending:'管理情報の未保存の選択が破棄されます。内容を確認して「フォームの選択」で戻り、もう一度事前照合してください。',
  no_forms:'入力対象のフォームを選んでください。',file_size:'ファイルサイズが上限を超えています（圧縮前10MB・展開後40MB）。',not_docx:'DOCXを読み込んでください。Wordで「名前を付けて保存」→「Word文書（.docx）」を選びます。',
  zip_unsupported:'このDOCXの圧縮形式には対応していません。',active_content:'マクロ・埋め込みファイル・外部エンティティを含む文書には対応していません。',
@@ -41,16 +43,20 @@ const messages: Record<string,string> = {
  institution_selection_unverified:'機関選択ウインドウは開きましたが、「その他」の選択・反映を確認できませんでした。自動再操作はしません。管理情報画面で選択結果を確認し、必要なら機関を手動選択して、もう一度事前照合してください。',
  institution_conflict:'UMINに別の機関が選択されています。機関の選択欄を手動選択に切り替えるか、UMIN画面で選択内容を確認してください。自動では上書きしません。',
 };
-function validationText(form:string, issue:{code:string;name?:string}) {
+function validationText(form:string, issue:{code:string;name?:string;sectionGroup?:boolean}) {
   const labels=(issue.name||'').split(',').filter(Boolean).map(name=>{
     const field=entries.find(e=>e.form===form&&(e.field.name===name||e.field.name===`${name}_yyyy`))?.field;
-    return field?fieldLabel(field):name;
+    if(!field)return name;
+    if(issue.sectionGroup || issue.code==='past_disclosure_date')return field.heading.split('/')[0];
+    return fieldLabel(field);
   });
   return `${names[form]}${labels.length?' / '+labels.join('・'):''}：${validationMessages[issue.code]||`入力内容を確認できませんでした（${issue.code}）。`}`;
 }
 let mode: 'new' | 'resume' = 'resume';
 let newAttempted = false;
-let selectedForms = forms.filter(id=>id!=='basic');
+let resumeForms = forms.filter(id=>id!=='basic');
+let selectedForms = resumeForms;
+let resumeTarget:Target|undefined;
 let entries: Entry[] = [], transport: Transport | undefined, target: Target | NewTarget | undefined;
 let baseline: Baselines = {}, patches: Record<string,Patch> = {}, busy = false, controller = new AbortController();
 let parseWorker: Worker | undefined;
@@ -71,9 +77,13 @@ const viewport=document.querySelector('main')!;
 viewport.addEventListener('focusin',event=>{
   const control=event.target as HTMLElement;
   if (!control.matches('input,select,textarea,button,summary'))return;
-  const {top,bottom}=viewport.getBoundingClientRect();
-  const rect=control.getBoundingClientRect();
-  if(rect.top<top+6 || rect.bottom>bottom-6)control.scrollIntoView?.({block:'nearest'});
+  // Check after focus scrolling and footer reflow, including rapid Tab navigation.
+  window.requestAnimationFrame?.(()=>{
+    if(document.activeElement!==control)return;
+    const {top,bottom}=viewport.getBoundingClientRect();
+    const rect=control.getBoundingClientRect();
+    if(rect.top<top+6 || rect.bottom>bottom-6)control.scrollIntoView?.({block:'nearest'});
+  });
 });
 function focusAt(element:HTMLElement) {
   if (element.closest('[inert]') && window.requestAnimationFrame) {
@@ -107,14 +117,25 @@ function updateButtons() {
     button.disabled=busy || (button.dataset.step!=='start' && !loaded);
   }
   for (const id of ['file','mode','replace','reset','resume']) $<HTMLButtonElement>(id).disabled=busy;
+  $('recovery').hidden=!!correction;
   if(correction){
     $<HTMLSelectElement>('mode').disabled=true;
     $<HTMLButtonElement>('resume').disabled=true;
   }
-  $<HTMLButtonElement>('preflight').disabled=busy || !loaded;
+  const lockedNew=mode==='new' && newAttempted && !correction;
+  document.querySelector<HTMLOptionElement>('#mode option[value=new]')!.disabled=newAttempted;
+  $<HTMLButtonElement>('preflight').disabled=busy || !loaded || lockedNew;
+  if(lockedNew)$('stage-note').textContent=messages.new_attempted;
+  if(correction)$('stage-note').textContent='入力エラーの修正中です。「2 確認」で修正し、現在の画面で再照合できます。';
+  if(!correction){
+    $('compare-note').textContent=lockedNew ? messages.new_attempted :
+      mode==='new' ? '新規登録の案内ページか、空の基本情報画面を開いてください。' :
+      pendingInstitutions ? '管理情報等の入力画面を開いたまま、差分の確認・再照合へ進んでください。' :
+      '対象の下書きで「フォームの選択」画面を開いてください。';
+  }
   $<HTMLButtonElement>('stop').disabled=!busy;
   $('stop').hidden=!busy;
-  $('next').hidden=busy || !loaded;
+  $('next').hidden=busy || !loaded || lockedNew;
   $('discard').hidden=!loaded;
   $('file').hidden=loaded;
   document.querySelector<HTMLLabelElement>('label[for=file]')!.hidden=loaded;
@@ -124,14 +145,18 @@ function pendingCount() {
   return reviewCount(entries.filter(e=>e.form==='basic'||selectedForms.includes(e.form)));
 }
 function filterNote(count:number) {
+  if(correction && pendingOnly && !count) {
+    $('filter-note').textContent=$('review').childElementCount?'照合結果を「3 照合」で確認してください。':'UMINの指摘は上の「パネルの該当欄へ」から修正できます。';
+    return;
+  }
   $('filter-note').textContent=!pendingOnly ? 'すべての転記対象と照合用の基本情報を表示しています。' :
     count ? '表示を絞っても転記対象は変わりません。' : '要確認はありません。「すべて」で内容を見直せます。';
 }
 function reviewStatus(invalidated=false) {
   const count=pendingCount();
-  $('pending').textContent=`要確認のみ（${count}）`;
+  $('pending').textContent=(correction?'原稿の':'')+`要確認のみ（${count}）`;
   filterNote(count);
-  $('next').textContent=!selectedForms.length?'対象を選ぶ':count?'次の要確認':'照合へ';
+  $('next').textContent=!selectedForms.length?'対象を選ぶ':count?'次の要確認':correction?'修正を再照合':'照合へ';
   const note=!selectedForms.length ? messages.no_forms : count ? `要確認 ${count}件を確定してください。` : correction?'パネルで修正後、この画面のまま再照合してください。':'要確認 0件。事前照合へ進めます。';
   progress(invalidated?'内容が変わったため、再照合が必要です。'+note:note);
 }
@@ -185,7 +210,9 @@ function showInputErrors(error:InputRejected) {
   }
   const recheck=node('button','修正内容を再照合（保存しません）','primary');
   recheck.onclick=preflight;box.append(recheck);
-  if(mode==='resume')box.append(node('p','UMIN側で直接修正した場合は、個別に保存完了を確認してから同じ下書きのフォーム選択画面で再照合してください。'));
+  box.append(node('p',mode==='new'
+    ? '科学的試験名を変更する場合はUMINで基本情報を修正し、手動で保存を完了してください。同じタブでフォーム選択画面を開いて再照合すると、途中再開に切り替わります。'
+    : 'UMIN側で直接修正した場合は、個別に保存完了を確認してから同じ下書きのフォーム選択画面で再照合してください。'));
   box.hidden=false;
   $<HTMLDetailsElement>('recovery').open=false;
   visit('edit',false);focusAt(heading);
@@ -207,6 +234,7 @@ $('next').onclick=()=> {
   if(decisionsPending){void preflight();return;}
   if(document.querySelector('#review input:checked'))visit('save');
   else if($('review').childElementCount)focusAt($('review').querySelector('h3')!);
+  else if(correction && !pendingCount())void preflight();
   else if(!selectedForms.length)visit('edit');
   else nextPending();
 };
@@ -307,7 +335,12 @@ $<HTMLInputElement>('file').onchange=()=>{
   void job(async()=>{
     transport?.disconnect(); transport=undefined; target=undefined; pendingInstitutions=undefined;
     $('input-errors').replaceChildren();$('input-errors').hidden=true;
-    entries=[]; if(correction){correction=undefined;setStage();} invalidate(); $('editor').replaceChildren(); $('outcome').hidden=true;
+    entries=[];correction=undefined;resumeTarget=undefined;
+    resumeForms=forms.filter(id=>id!=='basic');
+    setStage();
+    $('previous-outcome').hidden=true;
+    $('previous-outcome').querySelector('dl')!.replaceChildren();
+    $('editor').replaceChildren();$('outcome').hidden=true;
     $('file-note').textContent='原稿は端末内で解析します。';
     $('results').replaceChildren();visit('start',false);
     $<HTMLDetailsElement>('discard').open=false;
@@ -345,9 +378,23 @@ async function preflight() { await job(async()=>{
     transport=new Transport(tab.id);
   }
   if(correction) {
-    if(!target || target.tabId!==transport.tabId || target.scientificTitle!==title.value)fail('wrong_trial_or_final');
+    if(!target || target.tabId!==transport.tabId)fail('wrong_trial_or_final');
     const page=await transport.read();
     controller.signal.throwIfAborted();
+    if(mode==='new' && page.phase==='menu' && page.identity.receipt){
+      // Manual save after a rejection. Verify the identified menu here. The next
+      // normal preflight also checks every basic field before enabling approval.
+      const bound={tabId:target.tabId,scientificTitle:title.value,receipt:page.identity.receipt};
+      assertTarget(page,bound);
+      target=resumeTarget=bound;
+      correction=undefined;
+      $('input-errors').replaceChildren();$('input-errors').hidden=true;
+      archiveOutcome();mode='resume';$<HTMLSelectElement>('mode').value='resume';
+      setStage();visit('edit');
+      progress('途中再開に切り替えました。対象を確認し、保存済みの基本情報と原稿を事前照合してください。');
+      return;
+    }
+    if(target.scientificTitle!==title.value)fail(mode==='new'?'new_title_changed':'wrong_trial_or_final');
     if(mode==='resume' && page.phase==='menu'){
       assertTarget(page,target);
       const remaining=correction.remaining;
@@ -360,6 +407,13 @@ async function preflight() { await job(async()=>{
     checkCorrection(correction,page,target);
     baseline={[correction.error.form]:page};
   } else if (mode==='new') {
+    if(pendingInstitutions && pendingInstitutions.target.tabId===transport.tabId) {
+      const current=await transport.read();
+      controller.signal.throwIfAborted();
+      if(current.documentId===pendingInstitutions.baseline.management.documentId) {
+        visit('start');fail('resume_pending');
+      }
+    }
     target={newBasic:true,tabId:transport.tabId,scientificTitle:title.value};
     baseline={basic:await inspectNew(transport,target,controller.signal)};
   } else {
@@ -374,7 +428,7 @@ async function preflight() { await job(async()=>{
       target=pendingInstitutions.target;
       if(target.scientificTitle!==title.value)fail('wrong_trial_or_final');
       assertTarget(page,target);assertInput(page,'management');
-      if(page.documentId!==pendingInstitutions.baseline.management.documentId)fail('stale_page');
+      if(transport.tabId!==target.tabId || page.documentId!==pendingInstitutions.baseline.management.documentId)fail('stale_page');
       const original=pendingInstitutions.baseline;
       if(!selectedForms.includes('management') || selectedForms.some(id=>!original[id]))fail('management_pending');
       if(original.management.fields.some(f=>!f.readOnly &&
@@ -464,7 +518,7 @@ async function preflight() { await job(async()=>{
   $('next').textContent='差分へ';
   focusAt(heading);
   if(errors){progress(`${errors}件の問題があります。該当欄を確認してください。`);return;}
-  if(correction)$('input-errors').hidden=true;
+  if(correction){$('input-errors').hidden=true;filterNote(pendingCount());}
   const label=node('label'), approved=node('input');approved.type='checkbox';
   const scope=erased?`変更${changed}件（消去${erased}件を含む）`:`変更${changed}件`;
   label.append(approved,document.createTextNode(`対象試験と${scope}を確認しました`));review.append(label);
@@ -494,8 +548,11 @@ $('run').onclick=()=>void job(async()=>{
     if(mode==='new') {
       if((newAttempted && !retry) || !('newBasic' in target))fail('new_attempted');
       newAttempted=true; // Consume even if navigation/save outcome is ambiguous.
+      resumeTarget=undefined;pendingInstitutions=undefined;
       progress('基本情報を新規保存し、受付番号を確認しています…');
       target=await createNew(transport,target,before.basic,patch.basic,controller.signal,showStage);
+      resumeTarget=target;
+      archiveOutcome();
       mode='resume'; $<HTMLSelectElement>('mode').value='resume'; setStage();visit('edit');
       progress(`基本情報を保存しました（${target.receipt}）。同じ原稿の目的以降を確認し、事前照合してください。`);
     } else {
@@ -527,19 +584,20 @@ $('destination').textContent=`${ENVIRONMENT_LABEL}専用　${BASE}　登録済�
 
 function setStage(selection?:string[]) {
   const available=mode==='new'?['basic']:forms.filter(id=>id!=='basic');
-  selectedForms=selection??available;
+  selectedForms=selection??(mode==='resume'?resumeForms:available);
+  if(mode==='resume'&&!correction)resumeForms=selectedForms;
   $('form-scope').replaceChildren(node('legend','今回の転記対象'));
   for(const form of available) {
     const label=node('label'), check=node('input');check.type='checkbox';check.checked=selectedForms.includes(form);check.disabled=mode==='new'||!!correction;
     check.onchange=()=>{
       selectedForms=forms.filter(id=>id!=='basic'&&(id===form?check.checked:selectedForms.includes(id)));
+      resumeForms=selectedForms;
       const stale=invalidate();if(entries.length)render(stale);
     };
     label.append(check,document.createTextNode(names[form]));$('form-scope').append(label);
   }
   $('run').textContent=mode==='new'?'基本情報を新規保存':'目的以降を一括入力';
   $('stage-note').textContent=mode==='new'?'最初に基本情報を保存し、同じ原稿で目的以降に進みます。':'保存済みの基本情報と原稿を照合し、目的以降を入力します。';
-  $('compare-note').textContent=mode==='new'?'新規登録の案内ページか、空の基本情報画面を開いてください。':'対象の下書きで「フォームの選択」画面を開いてください。';
   $('scope-note').textContent=mode==='new'?'保存後に受付番号が発行されます。':'基本情報は照合のみです。空欄はUMINの値を維持します。消去するときは差分で「維持」の項目を開いて選びます。';
   $('preflight').textContent=correction?'修正内容を再照合（保存しません）':'事前照合（保存しません）';
   if(correction) {
@@ -549,21 +607,46 @@ function setStage(selection?:string[]) {
   }
   const stale=invalidate(); if(entries.length)render(stale);
 }
+function archiveOutcome() {
+  $<HTMLDetailsElement>('recovery').open=false;
+  if($('outcome').hidden)return;
+  const previous=$<HTMLDetailsElement>('previous-outcome');
+  previous.hidden=false;previous.open=false;
+  for(const row of $('results').querySelectorAll('dd'))row.removeAttribute('id');
+  previous.querySelector('dl')!.replaceChildren(...$('results').childNodes);
+  $('outcome').hidden=true;
+}
 $<HTMLSelectElement>('mode').onchange=()=>{
-  mode=$<HTMLSelectElement>('mode').value as 'new'|'resume';
-  transport?.disconnect();transport=undefined;target=undefined;pendingInstitutions=undefined;
-  pendingOnly=true;setStage();
+  const control=$<HTMLSelectElement>('mode');
+  const next=control.value==='new'?'new':'resume';
+  if(busy || correction || mode===next || (next==='new' && newAttempted)){
+    control.value=mode;
+    return;
+  }
+  if(mode==='resume')resumeTarget=target && !('newBasic' in target)?target:undefined;
+  mode=next;
+  transport?.disconnect();transport=undefined;
+  target=mode==='resume'?resumeTarget:undefined;
+  archiveOutcome();
+  setStage();updateButtons();visit('start',false);
+  if(entries.length){
+    const note=mode==='new'?'基本情報のみを新規作成します。':'保存済みの基本情報を照合します。';
+    $('stage-note').textContent=note+' 原稿と編集内容は保持しています。転記対象を確認して再照合してください。';
+    if(mode==='resume' && pendingInstitutions)$('stage-note').textContent+=' 管理情報等のタブはそのままにしてください。';
+    if(mode==='resume' && newAttempted)progress('重複作成を防ぐため新規作成を停止中です。保存状況と対象の下書きを確認してください。');
+  } else progress('Word原稿を選んでください。');
 };
 for(const id of ['sponsor_nm','fund_nm'])$('field-'+id).onchange=()=>reviewStatus(invalidate());
 $('resume').onclick=()=>{
   // Rebinding is explicit. Keep a known draft identity for the next menu check.
+  archiveOutcome();
   transport?.disconnect();transport=undefined;
   if (mode==='new') {
     mode='resume';$<HTMLSelectElement>('mode').value=mode;
     if(target && 'newBasic' in target)target=undefined;
     setStage();
   }
-  invalidate();reviewStatus();
+  invalidate();reviewStatus();updateButtons();
   visit(pendingCount()?'edit':'compare');
   progress('同じ下書きのフォーム選択画面を開き、事前照合をやり直してください。');
 };
