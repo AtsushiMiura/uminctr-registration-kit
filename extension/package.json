@@ -4,6 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "engines": {"node": "^22.22.2 || ^24.15.0 || >=26.0.0"},
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
@@ -12,6 +13,6 @@
     "check:all": "npm run check && node --test ../skills/fill-umin-registration-draft/scripts/test_umin_forms.mjs && python3 -B ../skills/fill-umin-registration-draft/scripts/test_extract_umin_docx.py",
     "package": "node scripts/build.mjs --zip"
   },
-  "dependencies": {"mammoth": "1.13.0", "jszip": "3.10.2"},
-  "devDependencies": {"@types/chrome": "0.3.7", "@types/node": "26.0.0", "@types/jsdom": "27.0.0", "esbuild": "0.28.2", "jsdom": "31.0.1", "tsx": "4.21.0", "typescript": "5.9.3"}
+  "dependencies": {"mammoth": "1.13.1", "jszip": "3.10.2"},
+  "devDependencies": {"@types/chrome": "0.3.10", "@types/node": "26.6.12", "@types/jsdom": "30.0.0", "esbuild": "0.28.2", "jsdom": "31.2.0", "tsx": "4.23.15", "typescript": "7.0.2"}
 }
