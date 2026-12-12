@@ -105,7 +105,7 @@ if (!globals[key]) {
         const buttons = [...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button,input[type="submit"],input[type="button"]')].filter(b => (b instanceof HTMLInputElement ? b.value : b.textContent)?.trim() === label && b.form && new URL(b.form.getAttribute('action') || '', location.href).href === new URL(file, location.href).href);
         if (buttons.length !== 1 || buttons[0].disabled || !buttons[0].getClientRects().length) fail('ambiguous_button');
         const button = buttons[0];
-        if (button.hasAttribute('formaction') || button.hasAttribute('formtarget') || button.form!.target || button.form!.method.toLowerCase() !== 'post') fail('unexpected_action');
+        if (button.hasAttribute('formmethod') || button.hasAttribute('formaction') || button.hasAttribute('formtarget') || button.form!.target || button.form!.method.toLowerCase() !== 'post') fail('unexpected_action');
         assertAction(button.form!.getAttribute('action') || '', file, location.href);
         navigating = true;
         port.postMessage({id:request.id, ok:true, navigating:true});

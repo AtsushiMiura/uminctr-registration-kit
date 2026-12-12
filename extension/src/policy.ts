@@ -1,4 +1,4 @@
-import {catalog, assertIdentity, schemaIssues, formId, confirmationIssues, valueDifferences, planPatch} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
+import {catalog, validDraftReceipt, assertIdentity, schemaIssues, formId, confirmationIssues, valueDifferences, planPatch} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {fail, type Page, type OperationTarget, type Patch} from './model';
 // The production draft forms were compared read-only against all 210 fields.
 // Each build admits one environment only; registered updates remain excluded.
@@ -14,7 +14,7 @@ export function entryLink(url:string): {label:string;url:string} | undefined {
   if(url===ENTRY)return PRODUCTION?{label:'新規登録',url:NOTICE}:{label:'［試用系］新規登録',url:NEW_LINK};
   if(PRODUCTION && url===NOTICE)return {label:'上記、了解したので、新規登録を行う ＞',url:NEW_LINK};
 }
-export const validReceipt=(receipt:string)=>(PRODUCTION?/^R\d{9}$/:/^T\d{9}$/).test(receipt);
+export const validReceipt=(receipt:string)=>validDraftReceipt(receipt,PRODUCTION);
 const knownFiles = ['ctr_ins_f1.cgi', 'ctr_menu_form.cgi', ...Object.values(catalog.forms).flatMap(f => f.actions.map(a => a.replace(/^\.\//,'')))];
 export function assertUrl(raw: string) {
   let url: URL;
@@ -41,14 +41,6 @@ export function assertPatch(page: Page, form: string, patch: Patch) {clean(planP
 export function assertConfirmation(expected: Page, now: Page, phase = 'confirm') {
   if (now.phase !== phase || formId(now) !== formId(expected) || now.fields.length) fail('wrong_phase');
   clean(confirmationIssues(expected, now));
-  // The legacy comparison normalizes whitespace. Also verify textarea line breaks.
-  for (const field of expected.fields.filter(f => f.kind === 'text' && f.tag === 'textarea')) {
-    const group = now.groups.find(g => g.section === field.section && g.heading === field.heading);
-    const raw = group?.paragraphs[field.paragraph]?.rawText;
-    if (typeof raw !== 'string') fail('verification_failed');
-    const value = raw.replace(/^(日本語|英語)[ \t]*(?:\r?\n)?/, '').replace(/\r\n?/g,'\n').trim();
-    if (value !== String(field.value).replace(/\r\n?/g,'\n').trim()) fail('verification_failed');
-  }
 }
 export function expectedAction(form: string): string {
   const entry = (catalog.forms as any)[form];

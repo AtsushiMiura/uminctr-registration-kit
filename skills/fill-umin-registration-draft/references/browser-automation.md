@@ -26,13 +26,13 @@ let umin = await import('/absolute/path/fill-umin-registration-draft/scripts/umi
 let session = umin.createSession(tab, {
   receipt: '対象試験で観測した受付番号',
   scientificTitle: '対象試験の科学的試験名（日本語）',
-  // 省略時は練習環境。別環境では現在観測したHTTPSディレクトリを明示する。
+  // 省略時は練習環境。本番の下書きは https://center6.umin.ac.jp/cgi-bin/ctr/ を明示する。
   baseUrl: 'https://center6.umin.ac.jp/cgi-bin/ctr_test/'
 });
 nodeRepl.write(await session.inspect());
 ```
 
-コードは supplied tab の `playwright` と `getAXState` を使う。タブを新たに推測・検索する処理はない。対象の受付番号と科学的試験名が違えば操作を止める。新規の基本情報だけは `{newBasic:true, scientificTitle:..., baseUrl:...}` を使い、保存後の `toMenu()` で発行された受付番号を確認してセッションに固定する。新規作成の前に既存下書きの重複を確認する。
+コードは supplied tab の `playwright` と `getAXState` を使う。タブを新たに推測・検索する処理はない。対象の受付番号と科学的試験名が違えば操作を止める。新規の基本情報だけは `{newBasic:true, scientificTitle:..., baseUrl:...}` を使い、保存後の `toMenu()` で発行された受付番号を確認してセッションに固定する。新規作成の前に既存下書きの重複を確認し、空の基本情報から開始する。初回の `fill()` に `titlesj` を含める。既知の下書きと異なるURL、送信先やPOST条件の変更、論理項目名の重複、確認・保存時の改行欠落があれば停止する。
 
 フォーム一覧から必要なフォームを開き、Wordと対応を確認した項目だけ `patch` に含める。`patch` は入力名をキー、文字列を値とする。選択欄も表示文言ではなく対応表の文字列コード、チェックボックスだけコードの配列を指定する。
 

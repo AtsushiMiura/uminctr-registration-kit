@@ -45,7 +45,11 @@ export function readDom() {
     }
   }
   const heading = clean(document.querySelector('h1')?.textContent);
-  const buttons = Array.from(document.querySelectorAll('input[type="submit"],input[type="button"],button')).map(e => ({label: clean(e.value || e.textContent), name: e.name, type: e.type}));
+  const buttons = Array.from(document.querySelectorAll('input[type="submit"],input[type="button"],button')).map(e => ({
+    label: clean(e.tagName === 'BUTTON' ? e.textContent : e.value), name: e.name, type: e.type,
+    action: e.form?.action, method: e.form?.method,
+    overridden: !!e.form?.target || e.disabled || ['formaction','formmethod','formtarget'].some(a=>e.hasAttribute(a)),
+  }));
   const body = document.body.innerText || document.body.textContent;
   const rows = Array.from(document.querySelectorAll('tr'));
   const identity = {};
@@ -67,7 +71,7 @@ export function readDom() {
 
 /** Strip every case-specific value before writing a catalog. */
 export function catalogForm(page, id) {
-  return { id, heading: page.heading, actions: page.actions, buttons: page.buttons,
+  return { id, heading: page.heading, actions: page.actions, buttons: page.buttons.map(({label,name,type})=>({label,name,type})),
     fields: page.fields.map(({value, options, maxLength, ...field}) => /_(yyyy|mm|dd)$/.test(field.name)
       ? {...field, datePart: field.name.split('_').at(-1)} : {...field, ...(options ? {options} : {})}) };
 }
@@ -79,7 +83,7 @@ export function formId(page) {
 export function assertIdentity(page, config) {
   if (/最終確認|登録処理/.test(page.heading)) throw new Error('Final registration page: stop.');
   if (config.newBasic && !config.receipt) {
-    if (formId(page) !== 'basic') throw new Error('New basic information only; bind the issued receipt before continuing.');
+    if (page.identity.receipt || formId(page) !== 'basic') throw new Error('New basic information only; bind the issued receipt before continuing.');
     const title = page.fields.find(f => f.name === 'titlesj')?.value;
     if (title && norm(title) !== norm(config.scientificTitle)) throw new Error('Scientific title differs.');
     return;
@@ -95,6 +99,7 @@ export function schemaIssues(page, id) {
   if (!baseline || formId(page) !== id || page.phase !== 'input') return [{code: 'wrong_form_or_phase'}];
   const issues = [];
   const actual = new Map(page.fields.map(f => [f.name, f]));
+  if (actual.size !== page.fields.length) issues.push({code:'duplicate_field'});
   for (const expected of baseline.fields) {
     const field = actual.get(expected.name);
     if (!field) { issues.push({name: expected.name, code: 'missing_field'}); continue; }
@@ -160,6 +165,12 @@ export function confirmationIssues(expected, actual) {
     if (groups.length !== 1) { issues.push({name: first.name, code: 'confirmation_group_missing_or_ambiguous'}); continue; }
     const p = groups[0].paragraphs[first.paragraph];
     if (!p) { issues.push({name: first.name, code: 'confirmation_paragraph_missing'}); continue; }
+    for (const f of fields.filter(f => f.tag === 'textarea')) {
+      const raw = p.rawText?.replace(/^(日本語|英語)[ \t]*(?:\r?\n)?/, '');
+      if (typeof raw !== 'string' || canonical(raw).trim() !== canonical(f.value).trim()) {
+        issues.push({name:f.name, code:'confirmation_line_mismatch'});
+      }
+    }
     if (fields.every(f => f.rowLabel)) {
       for (const f of fields) {
         const rows = p.rows.filter(r => r[0] === f.rowLabel);
@@ -191,21 +202,37 @@ export function createSession(tab, config) {
   return new UminSession(tab, config);
 }
 
+export function validDraftReceipt(receipt, production) {
+  return (production ? /^R\d{9}$/ : /^T\d{9}$/).test(receipt || '');
+}
+
+const draftAction = id => catalog.forms[id]?.actions.find(a => /^ctr_up_rec_f[1-6]\.cgi$/.test(a));
+
 class UminSession {
   constructor(tab, config) {
     this.tab = tab;
     this.config = {...config, baseUrl: config.baseUrl || `${catalog.origin}${catalog.practicePath}`};
-    const url = new URL(this.config.baseUrl);
-    if (url.protocol !== 'https:' || !url.hostname.endsWith('.umin.ac.jp') || !url.pathname.endsWith('/') || url.search || url.hash) throw new Error('Use the observed HTTPS UMIN form directory as baseUrl.');
-    if (!config.scientificTitle || (!config.receipt && !config.newBasic)) throw new Error('Specify the target identity.');
+    this.production = this.config.baseUrl === catalog.origin+'/cgi-bin/ctr/';
+    if (!this.production && this.config.baseUrl !== catalog.origin+catalog.practicePath) throw new Error('Unknown UMIN draft directory.');
+    if (!norm(config.scientificTitle) || (config.newBasic ? !!config.receipt : !validDraftReceipt(config.receipt,this.production))) {
+      throw new Error('Specify the target identity for this environment.');
+    }
+    this.started = false;
     this.expected = null;
     this.confirmed = false;
   }
   async read() {
     const url = await this.tab.url();
-    if (!url?.startsWith(this.config.baseUrl) || new URL(url).origin !== new URL(this.config.baseUrl).origin) throw new Error('Outside the configured UMIN directory.');
+    const {baseUrl, newBasic} = this.config;
+    const allowed = newBasic ? ['ctr_ins_f1.cgi'] : ['ctr_menu_form.cgi', ...Object.keys(catalog.forms).map(draftAction)];
+    if (!allowed.some(file=>file && url===baseUrl+file)) throw new Error('Outside the configured draft forms.');
     const page = await this.tab.playwright.evaluate(readDom);
+    const file = newBasic ? 'ctr_ins_f1.cgi' : page.phase==='menu' ? 'ctr_menu_form.cgi' : draftAction(formId(page));
+    if (!file || url !== baseUrl+file || url !== await this.tab.url()) throw new Error('Form or tab changed.');
     assertIdentity(page, this.config);
+    if (newBasic && !this.started && (page.phase !== 'input' || page.fields.some(f=>Array.isArray(f.value) ? f.value.length : norm(f.value)))) {
+      throw new Error('Start from a blank new basic form.');
+    }
     return page;
   }
   async inspect() {
@@ -216,7 +243,8 @@ class UminSession {
   async openForm(id) {
     const page = await this.read();
     if (page.phase !== 'menu' || !catalog.forms[id]) throw new Error('Open a known form from the menu only.');
-    const action = catalog.forms[id].actions.find(a => /ctr_up_rec_f\d\.cgi$/.test(a));
+    const action = draftAction(id);
+    this.checkAction(page, '入力', action);
     const live = page.actions.find(a => a.replace(/^\.\//, '') === action.replace(/^\.\//, ''));
     if (!live) throw new Error('Form action changed. Inspect the menu.');
     await this.navigate(this.tab.playwright.locator(`form[action=${JSON.stringify(live)}]`).getByRole('button', {name:'入力', exact:true}));
@@ -234,6 +262,12 @@ class UminSession {
     const plan = planPatch(before, id, patch);
     requireClean(plan.issues);
     this.expected = null; this.confirmed = false;
+    if (this.config.newBasic) {
+      if (norm(patch.titlesj ?? before.fields.find(f=>f.name==='titlesj')?.value) !== norm(this.config.scientificTitle)) {
+        throw new Error('Scientific title differs.');
+      }
+      this.started = true;
+    }
     const expected = structuredClone(before);
     for (const field of expected.fields) if (Object.hasOwn(patch, field.name)) field.value = canonical(patch[field.name]);
     for (const change of plan.changes) {
@@ -253,12 +287,23 @@ class UminSession {
     this.expected = after;
     return {form:id, phase:'input', changed:plan.changes.length, verified:after.fields.length, differences:[], warnings:plan.warnings};
   }
+  checkAction(page, label, file) {
+    const action=this.config.baseUrl+file;
+    const buttons=page.buttons.filter(b=>b.label===label && b.action===action);
+    if(buttons.length!==1 || buttons[0].method!=='post' || buttons[0].overridden!==false) {
+      throw new Error('Unexpected form action or method.');
+    }
+  }
+  async submit(page, label, file = this.config.newBasic ? 'ctr_ins_f1.cgi' : draftAction(formId(page))) {
+    this.checkAction(page, label, file);
+    await this.navigate(this.tab.playwright.getByRole('button', {name:label, exact:true}));
+  }
   async confirm() {
     if (!this.expected) throw new Error('Call fill(), including an empty patch for verification, before confirming.');
     const before = await this.read();
     const id = formId(this.expected);
     requireClean([...schemaIssues(before, id), ...valueDifferences(this.expected, before)]);
-    await this.navigate(this.tab.playwright.getByRole('button', {name:'確認画面へ', exact:true}));
+    await this.submit(before, '確認画面へ');
     const after = await this.read();
     if (formId(after) === id && after.phase === 'unchanged') {
       this.confirmed = false;
@@ -275,7 +320,7 @@ class UminSession {
     if (before.phase !== 'confirm' || formId(before) !== formId(this.expected) || before.fields.length) throw new Error('Not an individual-form confirmation.');
     requireClean(confirmationIssues(this.expected, before));
     this.confirmed = false; // Consume once, including an ambiguous navigation outcome.
-    await this.navigate(this.tab.playwright.getByRole('button', {name:'登録', exact:true}));
+    await this.submit(before, '登録');
     return this.verifySaved();
   }
   async verifySaved() {
@@ -287,15 +332,18 @@ class UminSession {
   async toMenu() {
     let page = await this.read();
     if (page.phase === 'unchanged' && this.expected && formId(page) === formId(this.expected)) {
-      await this.navigate(this.tab.playwright.getByRole('button', {name:'戻る', exact:true}));
+      await this.submit(page, '戻る');
       page = await this.read();
       requireClean([...schemaIssues(page, formId(this.expected)), ...valueDifferences(this.expected, page)]);
-    } else if (page.phase !== 'saved') throw new Error('Return only after a verified save or unchanged response.');
-    const label = page.buttons.some(b => b.label === '先に進む') ? '先に進む' : 'フォームの選択';
-    await this.navigate(this.tab.playwright.getByRole('button', {name:label, exact:true}));
+    } else {
+      if (!this.expected || page.phase !== 'saved' || formId(page)!==formId(this.expected)) throw new Error('Return only after a verified save or unchanged response.');
+      requireClean(confirmationIssues(this.expected,page));
+    }
+    await this.submit(page, this.config.newBasic ? '先に進む' : 'フォームの選択', 'ctr_menu_form.cgi');
     if (this.config.newBasic && !this.config.receipt) {
+      if (await this.tab.url() !== this.config.baseUrl+'ctr_menu_form.cgi') throw new Error('Unexpected menu.');
       const next = await this.tab.playwright.evaluate(readDom);
-      if (next.phase !== 'menu' || next.identity.scientificTitle !== norm(this.config.scientificTitle) || !/^[RT]\d+$/.test(next.identity.receipt || '')) throw new Error('Issued receipt not verified.');
+      if (next.phase !== 'menu' || next.identity.scientificTitle !== norm(this.config.scientificTitle) || !validDraftReceipt(next.identity.receipt,this.production)) throw new Error('Issued receipt not verified.');
       this.config.receipt = next.identity.receipt;
       this.config.newBasic = false;
     }
