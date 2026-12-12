@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ageParts,nameCandidate,suggestNames,reviewCount} from '../src/review';
+import {renderUnit} from '../src/editor';
 import {renderPerson} from '../src/person-editor';
 import {parseConverted} from '../src/parser';
 import {convertDocx} from '../src/docx';
@@ -41,4 +42,31 @@ test('name suggestions never replace edited or unsupported values',async()=>{
  const entries=await parse({'8:1:1':p('架空 太郎')});
  const given=entries.find(e=>e.field.name==='i_fnamej')!;given.value='編集済み';suggestNames(entries);assert.equal(given.value,'編集済み');
  given.value='';given.issue='書式を完全に読み取れません';suggestNames(entries);assert.equal(given.value,'');
+});
+
+test('calendar fields share a label, confirmation, validation and keep state',async()=>{
+ const entries=await parse({'18:1:1':p('2028年2月29日')});
+ const unit=entries.filter(e=>e.field.name.startsWith('discldt_'));
+ const box=renderUnit(unit,()=>{});document.body.append(box);
+ const year=box.querySelector<HTMLInputElement>('#field-discldt_yyyy')!;
+ const day=box.querySelector<HTMLInputElement>('#field-discldt_dd')!;
+ const confirm=box.querySelector('button')!;
+ const keep=box.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+ assert.equal(reviewCount(unit),0);
+ assert.match(year.getAttribute('aria-label')!,/一般公開日.*年/);
+ assert.match(day.getAttribute('aria-label')!,/一般公開日.*日/);
+ const setYear=(value:string)=>{year.value=value;year.dispatchEvent(new document.defaultView!.Event('input'));};
+ setYear('2027');
+ assert.equal(reviewCount(unit),1);assert.equal(confirm.disabled,true);
+ assert.equal(year.getAttribute('aria-invalid'),'true');
+ keep.click();
+ assert.equal(unit.every(e=>e.keep),true);
+ assert.equal(box.querySelector('fieldset')!.disabled,true);
+ assert.equal(reviewCount(unit),0);
+ keep.click();
+ assert.equal(reviewCount(unit),1);
+ setYear('2024');
+ assert.equal(confirm.disabled,false);assert.equal(reviewCount(unit),1);
+ confirm.click();assert.equal(reviewCount(unit),0);
+ box.remove();
 });

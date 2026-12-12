@@ -6,6 +6,8 @@ export interface BrowserPort {
  request(action: string, data?: object, signal?: AbortSignal): Promise<any>;
  navigate(action: string, data: {before: Page} & Record<string, unknown>, signal: AbortSignal): Promise<Page>;
 }
+export type SaveStage = 'editing'|'saving'|'saved'|'unchanged';
+type OnStage = (form:string,stage:SaveStage)=>void;
 export type Baselines = Record<string, Page>;
 export async function inspectAll(port: BrowserPort, target: Target, ids: string[], signal: AbortSignal, progress: (text: string) => void, keepManagementOpen = false): Promise<Baselines> {
   let page = await port.read(); assertTarget(page, target);
@@ -28,7 +30,7 @@ export function validatePlans(baselines: Baselines, patches: Record<string, Patc
     clean(planPatch(baselines[form], form, patch).issues);
   }
 }
-export async function runAll(port: BrowserPort, target: Target, baseline: Baselines, patches: Record<string, Patch>, signal: AbortSignal, progress: (text: string) => void, savedManagement?: Page) {
+export async function runAll(port: BrowserPort, target: Target, baseline: Baselines, patches: Record<string, Patch>, signal: AbortSignal, progress: (text: string) => void, savedManagement?: Page, onStage?: OnStage) {
   validatePlans(baseline, patches);
   let page = await port.read(); assertTarget(page, target);
   const currentManagement=page.phase==='input' && formId(page)==='management' && !!patches.management;
@@ -37,7 +39,7 @@ export async function runAll(port: BrowserPort, target: Target, baseline: Baseli
   if(currentManagement)assertUnchanged(baseline.management,page);
   const ordered=Object.entries(patches).sort(([a],[b])=>currentManagement?(a==='management'?-1:b==='management'?1:0):0);
   for (const [index,[form, patch]] of ordered.entries()) {
-    signal.throwIfAborted(); progress(`${formNames[form]}：転記中`);
+    signal.throwIfAborted(); onStage?.(form,'editing'); progress(`${formNames[form]}：転記中`);
     if(!(currentManagement && index===0))page = await port.navigate('open', {before:page, target, form}, signal);
     assertTarget(page, target); assertInput(page, form);
     clean(valueDifferences(baseline[form], page)); // A changed baseline needs a new review.
@@ -45,6 +47,7 @@ export async function runAll(port: BrowserPort, target: Target, baseline: Baseli
     const institutionChanged = form === 'management' && savedManagement &&
       valueDifferences(savedManagement, page).some((d:{name:string}) => ['sponsor_nm','fund_nm'].includes(d.name));
     if (!plan.changes.length && !institutionChanged) {
+      onStage?.(form,'unchanged');
       page = await port.navigate('menu', {before:page, target, form}, signal);
     } else {
       signal.throwIfAborted();
@@ -58,12 +61,15 @@ export async function runAll(port: BrowserPort, target: Target, baseline: Baseli
         if(institutionChanged)fail('verification_failed');
         page = await port.navigate('back', {before:page, target, form}, signal);
         assertTarget(page, target); assertInput(page, form); clean(valueDifferences(expected, page));
+        onStage?.(form,'unchanged');
         page = await port.navigate('menu', {before:page, target, form}, signal);
       } else {
         assertConfirmation(expected, page);
+        signal.throwIfAborted(); onStage?.(form,'saving');
         progress(`${formNames[form]}：保存し、保存結果を照合中`);
         page = await port.navigate('save', {before:page, target, form, expected}, signal);
         assertTarget(page, target); assertConfirmation(expected, page, 'saved');
+        onStage?.(form,'saved');
         page = await port.navigate('menu', {before:page, target, form, expected}, signal);
       }
     }
@@ -87,8 +93,8 @@ export async function inspectNew(port: BrowserPort, target: import('./model').Ne
   if (page.fields.some(f => Array.isArray(f.value) ? f.value.length : String(f.value).trim())) fail('new_form_not_empty');
   return page;
 }
-export async function createNew(port: BrowserPort, target: import('./model').NewTarget, baseline: Page, patch: Patch, signal: AbortSignal): Promise<Target> {
-  signal.throwIfAborted();
+export async function createNew(port: BrowserPort, target: import('./model').NewTarget, baseline: Page, patch: Patch, signal: AbortSignal, onStage?: OnStage): Promise<Target> {
+  signal.throwIfAborted(); onStage?.('basic','editing');
   let page = await port.read(); assertTarget(page,target); assertInput(page,'basic');
   assertUnchanged(baseline,page); clean(planPatch(page,'basic',patch).issues);
   if (String(patch.titlesj ?? '').replace(/\s+/g,' ').trim() !== target.scientificTitle.replace(/\s+/g,' ').trim()) fail('wrong_trial_or_final');
@@ -98,8 +104,10 @@ export async function createNew(port: BrowserPort, target: import('./model').New
   const expected = page;
   page = await port.navigate('confirm',{before:page,target,form:'basic',expected},signal);
   assertTarget(page,target); assertConfirmation(expected,page);
+  signal.throwIfAborted(); onStage?.('basic','saving');
   page = await port.navigate('save',{before:page,target,form:'basic',expected},signal);
   assertTarget(page,target); assertConfirmation(expected,page,'saved');
+  onStage?.('basic','saved');
   page = await port.navigate('menu',{before:page,target,form:'basic',expected},signal);
   if (page.phase !== 'menu' || !validReceipt(page.identity.receipt || '')) fail('wrong_trial_or_final');
   const bound = {tabId:target.tabId, scientificTitle:target.scientificTitle, receipt:page.identity.receipt!};

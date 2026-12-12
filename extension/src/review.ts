@@ -1,3 +1,4 @@
+import {validateFormText} from '../../skills/fill-umin-registration-draft/scripts/umin_text.mjs';
 import type {Entry} from './model';
 export const MANUAL_ISSUE = '原稿を確認して入力してください（自動分割・補完はしません）';
 export function ageParts(source: string, bound: 'low' | 'up') {
@@ -28,8 +29,42 @@ export function suggestNames(entries: Entry[]) {
   }
 }
 
+export const personName = /^[iw]_(?:fname|mname|name)j?$/;
+
+// One confirmation per person or date, without changing the underlying patch keys.
+export function reviewUnits(entries: Entry[]) {
+  const units = new Map<string,Entry[]>();
+  for (const entry of entries) {
+    const {name,datePart} = entry.field;
+    const key = personName.test(name) ? name[0] : datePart ? name.slice(0,-datePart.length) : name;
+    const unit = units.get(key) ?? [];
+    unit.push(entry);
+    units.set(key,unit);
+  }
+  return [...units.values()];
+}
+
+export function unitIssues(unit: Entry[]): {name:string;code:string}[] {
+  if (unit.every(e=>e.keep)) return [];
+  const first = unit[0].field;
+  if (first.datePart) {
+    const [y,m,d] = ['yyyy','mm','dd'].map(part=>String(unit.find(e=>e.field.datePart===part)?.value ?? ''));
+    const date = new Date(Date.UTC(+y,+m-1,+d));
+    if ((y && !/^[1-9]\d{3}$/.test(y)) || (m && !/^(0[1-9]|1[012])$/.test(m)) ||
+        (d && !/^(0[1-9]|[12]\d|3[01])$/.test(d)) ||
+        (y && m && d && (date.getUTCMonth()!==+m-1 || date.getUTCDate()!==+d))) {
+      return [{name:first.name,code:'invalid_calendar_date'}];
+    }
+    return [];
+  }
+  if (first.kind !== 'text') return [];
+  return validateFormText(unit.map(e=>({...e.field,value:e.value}))).issues;
+}
+
+export function needsReview(unit: Entry[],issues=unitIssues(unit)) {
+  return unit.some(e=>!e.resolved && (!e.keep || personName.test(e.field.name))) || issues.length>0;
+}
+
 export function reviewCount(entries: Entry[]) {
-  const names=/^[iw]_(?:fname|mname|name)j?$/;
-  return entries.filter(e=>!e.keep&&!e.resolved&&!names.test(e.field.name)).length +
-    ['i','w'].filter(prefix=>entries.some(e=>!e.resolved&&names.test(e.field.name)&&e.field.name.startsWith(prefix+'_'))).length;
+  return reviewUnits(entries).filter(unit=>needsReview(unit)).length;
 }

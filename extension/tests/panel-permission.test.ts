@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {convertDocx, type Converted} from '../src/docx';
 import {Transport} from '../src/transport';
-import {dom, docx, p, input, menu} from './helpers';
+import {Stop,type Page,type Patch} from '../src/model';
+import {dom, docx, p, input, menu,confirmed} from './helpers';
 
 test('panel keeps uncertainty separate from keeping a value, and asks permission only when ready',async()=>{
  const browser=dom(), w=browser.window, doc=w.document;
@@ -33,12 +34,31 @@ test('panel keeps uncertainty separate from keeping a value, and asks permission
  get('file').dispatchEvent(new w.Event('change'));
  await new Promise(r=>setImmediate(r));
  assert.match(get('status').textContent!,/要確認 0件/);
+ assert.equal(get('institutions').hidden,true);
+ assert.equal(get('pending').getAttribute('aria-pressed'),'true');
+ assert.equal(get('field-titlesj').closest('section')!.hidden,true);
+ get('all').click();
+ assert.equal(get('field-titlesj').closest('section')!.hidden,false);
+ const title=get('field-titlej');
+ title.value='あ'.repeat(128); title.dispatchEvent(new w.Event('input'));
+ assert.equal(title.getAttribute('aria-invalid'),'true');
+ assert.match(title.closest('section')!.textContent!,/256 \/ 255 バイト（1 バイト超過）/);
+ await preflight();assert.equal(requests,0);
+ title.value=''; title.dispatchEvent(new w.Event('input'));
+ assert.equal(title.getAttribute('aria-invalid'),'false');
+ get('pending').click();
  await preflight();
  assert.equal(requests,1);assert.equal(queries,0);
  assert.match(get('status').textContent!,/アクセス許可/);
  assert.equal(get('field-titlesj').value,'架空の検証試験');
  change('mode','resume');
+ assert.equal(get('institutions').hidden,false);
+ assert.equal(doc.querySelectorAll('.date-parts').length,9);
+ const labels=[...doc.querySelectorAll('#editor [aria-label]')].map(el=>el.getAttribute('aria-label'));
+ assert.equal(new Set(labels).size,labels.length);
  for(const i of [1,2,3,4])toggle(i);
+ assert.equal(get('institutions').hidden,true);
+ assert.equal(get('field-cancer').closest('section')!.hidden,false);
  keep('field-cancer').click();keep('field-cancer').click();
  assert.equal(get('field-cancer').value,'__unresolved');
  keep('field-diseasej').click();toggle(1);toggle(1);
@@ -50,6 +70,7 @@ test('panel keeps uncertainty separate from keeping a value, and asks permission
  // Resolve the other choices explicitly. An empty choice differs from the placeholder.
  for(const el of doc.querySelectorAll<HTMLSelectElement>('#editor select:not([multiple])'))change(el.id,'');
  for(const button of doc.querySelectorAll<HTMLButtonElement>('#editor button'))button.click();
+ get('field-dcatg').querySelector<HTMLInputElement>('input[value="01"]')!.click();
  const basic=input();
  basic.fields.find(f=>f.name==='titlesj')!.value='架空の検証試験';
  basic.fields.find(f=>f.name==='region')!.value=['01'];
@@ -66,9 +87,57 @@ test('panel keeps uncertainty separate from keeping a value, and asks permission
  await preflight();
  assert.equal(queries,1);
  const approval=doc.querySelector<HTMLInputElement>('#review input[type=checkbox]')!;
+ const erase=doc.querySelector<HTMLDetailsElement>('#review .diff')!;
+ assert.ok(erase.open && erase.classList.contains('erase'));
+ assert.match(erase.textContent!,/悪性腫瘍以外/);
+ assert.match(erase.textContent!,/空欄/);
+ assert.match(get('review').textContent!,/内科学一般/);
+ assert.match(approval.parentElement!.textContent!,/消去1件/);
  assert.ok(approval);approval.click();assert.equal(get('run').disabled,false);
+ get('all').click();get('pending').click();
+ assert.equal(get('run').disabled,false);
+ erase.querySelector('button')!.click();
+ assert.equal(get('run').disabled,true);
+ assert.equal(doc.querySelector('#review input'),null);
+ assert.ok(keep('field-cancer').checked);
+ assert.match(get('status').textContent!,/再照合/);
+ await preflight();
+ assert.equal(doc.querySelector('#review .erase'),null);
+ assert.match(get('review').textContent!,/維持/);
+ doc.querySelector<HTMLInputElement>('#review input')!.click();
+ assert.equal(get('run').disabled,false);
  keep('field-diseasej').click();
  assert.equal(get('run').disabled,true);
  assert.equal(doc.querySelector('#review input'),null);
+ // Lose the response after dispatch. The displayed result must not claim success.
+ await preflight();
+ const calls:string[]=[];
+ Object.assign(Transport.prototype,{
+   request:async(action:string,{patch}:{patch:Patch})=>{
+     calls.push(action);
+     for(const field of page.fields)if(Object.hasOwn(patch,field.name))field.value=patch[field.name];
+     return {page:structuredClone(page)};
+   },
+   navigate:async(action:string,{expected}:{expected:Page})=>{
+     calls.push(action);
+     if(action==='save')throw new Stop('server_busy_page');
+     page=action==='open'?structuredClone(purpose):confirmed(expected);
+     return structuredClone(page);
+   }
+ });
+ doc.querySelector<HTMLInputElement>('#review input')!.click();
+ get('run').click();assert.equal(get('stop').hidden,false);
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(calls,['open','fill','confirm','save']);
+ assert.equal(get('result-purpose').textContent,'結果不明');
+ assert.equal(get('stop').hidden,true);assert.equal(get('run').disabled,true);
+ assert.ok(get('recovery').hasAttribute('open'));
+ get('resume').click();
+ assert.equal(queries,1);assert.equal(get('field-titlesj').value,'架空の検証試験');
+ page=menu();page.identity.receipt=page.identity.receipt!.replace(/.$/,'2');
+ await preflight();
+ assert.equal(queries,2);assert.equal(get('run').disabled,true);
+ assert.match(get('status').textContent!,/対象試験が一致しない/);
+ assert.deepEqual(calls,['open','fill','confirm','save']);
  w.close();
 });

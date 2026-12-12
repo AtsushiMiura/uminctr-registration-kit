@@ -10,6 +10,8 @@ const norm = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const canonical = value => Array.isArray(value) ? [...value].sort() : String(value).replace(/\r\n?/g, '\n');
 
+export const sameValue = (a, b) => same(canonical(a), canonical(b));
+
 /** Run only in tab.playwright.evaluate(). Reads rendered forms, never hidden fields. */
 export function readDom() {
   const clean = value => (value || '').replace(/\s+/g, ' ').trim();
@@ -124,7 +126,7 @@ export function planPatch(page, id, patch) {
     const choices = field.kind === 'checkbox' ? desired : [desired];
     if (field.options && choices.some(v => !field.options.some(([code]) => code === v))) issues.push({name, code: 'unknown_option'});
     if (field.disabled) issues.push({name, code: 'disabled_field'});
-    if (!same(canonical(desired), canonical(field.value))) {
+    if (!sameValue(desired, field.value)) {
       if (field.readOnly) issues.push({name, code: 'use_institution_picker'});
       else changes.push({name, kind: field.kind});
     }
@@ -147,7 +149,7 @@ export function planPatch(page, id, patch) {
 
 export function valueDifferences(expected, actual) {
   const fields = new Map(actual.fields.map(f => [f.name, f]));
-  return expected.fields.filter(f => !fields.has(f.name) || !same(canonical(f.value), canonical(fields.get(f.name).value))).map(f => ({name: f.name, code: 'value_changed'}));
+  return expected.fields.filter(f => !fields.has(f.name) || !sameValue(f.value, fields.get(f.name).value)).map(f => ({name: f.name, code: 'value_changed'}));
 }
 
 /** Compare visible confirmation text, including unmodified fields. No hidden values. */
