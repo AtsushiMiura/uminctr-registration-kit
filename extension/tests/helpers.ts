@@ -41,7 +41,7 @@ export function confirmed(expected:Page,phase='confirm'):Page {
   if(!g){g={section:f.section,heading:f.heading,paragraphs:[]};groups.push(g);}
   let label=f.kind==='checkbox'?f.options!.filter(o=>(f.value as string[]).includes(o[0])).map(o=>o[1]).join(' '):f.value===''?'':f.options?.find(o=>o[0]===f.value)?.[1]||f.value;
   if(/_(yyyy|mm|dd)$/.test(f.name)&&f.value)label=String(f.value)+(f.name.endsWith('_yyyy')?'年':f.name.endsWith('_mm')?'月':'日');
-  const paragraph=g.paragraphs[f.paragraph] ||= {text:f.language,rawText:f.language+'\n',rows:[]};
+  const paragraph=g.paragraphs[f.paragraph] ||= {language:f.language,text:f.language,rawText:f.language?f.language+'\n':'',rows:[]};
   paragraph.text+=' '+label;paragraph.rawText+=String(label);
   if(f.rowLabel)paragraph.rows.push([f.rowLabel,f.value]);
  }
