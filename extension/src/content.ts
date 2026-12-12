@@ -3,7 +3,7 @@ import {assertUrl, assertTarget, assertInput, assertUnchanged, assertPatch, asse
 import {valueDifferences} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {fail, Stop, type Field, type Page, type OperationTarget, type Patch} from './model';
 import {institutionOpenButton,type InstitutionKind} from './institution';
-interface Request {id: number; action: string; target?: OperationTarget; form?: string; before?: Page; expected?: Page; patch?: Patch; institution?: InstitutionKind; name?: string}
+interface Request {id: number; action: string; target?: OperationTarget; form?: string; before?: Page; expected?: Page; patch?: Patch; institution?: InstitutionKind; deadline?:number; name?: string}
 function controlsFor(field: Field) {
   const controls = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,textarea,select')].filter(e => e.name === field.name && !(e instanceof HTMLInputElement && e.type === 'hidden'));
   if (controls.length !== field.count) fail('verification_failed');
@@ -67,7 +67,7 @@ if (!globals[key]) {
           if(field?.value!=='')fail('institution_conflict');
           const button=institutionOpenButton(kind);institutionAttempts.add(kind);
           port.postMessage({id:request.id,ok:true});
-          setTimeout(()=>{if(!closed)button.click();},0);return;
+          setTimeout(()=>{if(!closed && request.deadline && Date.now()<request.deadline)button.click();},0);return;
         }
         const actionFile = () => isNew ? 'ctr_ins_f1.cgi' : expectedAction(form);
         let label = '', file = '';
