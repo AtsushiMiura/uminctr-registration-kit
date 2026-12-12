@@ -93,3 +93,15 @@ test('changed institution selection after review stops before any mutation',asyn
  port.page.fields.find(f=>f.readOnly)!.value='別の選択';port.log=[];
  await assert.rejects(runAll(port,target,base,{management:{i_fnamej:'架空'}},signal(),()=>{}));assert.deepEqual(port.log,[]);
 });
+
+test('only unsaved picker changes require confirmation and one save',async()=>{
+ for(const changed of [true,false]){
+  const port=new Fake();
+  const saved=input('management');
+  if(!changed)for(const field of saved.fields.filter(f=>f.readOnly))field.value='その他';
+  port.page=structuredClone(saved);
+  for(const field of port.page.fields.filter(f=>f.readOnly))field.value='その他';
+  await runAll(port,target,{management:await port.read()},{management:{}},signal(),()=>{},saved);
+  assert.deepEqual(port.log,changed?['confirm','save','menu']:['menu']);
+ }
+});

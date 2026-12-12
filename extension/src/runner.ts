@@ -3,7 +3,7 @@ import {assertTarget, assertInput, assertConfirmation, assertUnchanged, clean, e
 import {fail, formNames, type Page, type Patch, type Target} from './model';
 export interface BrowserPort {
  read(): Promise<Page>;
- request(action: string, data?: object): Promise<any>;
+ request(action: string, data?: object, signal?: AbortSignal): Promise<any>;
  navigate(action: string, data: {before: Page} & Record<string, unknown>, signal: AbortSignal): Promise<Page>;
 }
 export type Baselines = Record<string, Page>;
@@ -28,11 +28,12 @@ export function validatePlans(baselines: Baselines, patches: Record<string, Patc
     clean(planPatch(baselines[form], form, patch).issues);
   }
 }
-export async function runAll(port: BrowserPort, target: Target, baseline: Baselines, patches: Record<string, Patch>, signal: AbortSignal, progress: (text: string) => void) {
+export async function runAll(port: BrowserPort, target: Target, baseline: Baselines, patches: Record<string, Patch>, signal: AbortSignal, progress: (text: string) => void, savedManagement?: Page) {
   validatePlans(baseline, patches);
   let page = await port.read(); assertTarget(page, target);
   const currentManagement=page.phase==='input' && formId(page)==='management' && !!patches.management;
   if (page.phase !== 'menu' && !currentManagement) fail('start_at_menu');
+  if(savedManagement && !currentManagement)fail('stale_page');
   if(currentManagement)assertUnchanged(baseline.management,page);
   const ordered=Object.entries(patches).sort(([a],[b])=>currentManagement?(a==='management'?-1:b==='management'?1:0):0);
   for (const [index,[form, patch]] of ordered.entries()) {
@@ -41,16 +42,20 @@ export async function runAll(port: BrowserPort, target: Target, baseline: Baseli
     assertTarget(page, target); assertInput(page, form);
     clean(valueDifferences(baseline[form], page)); // A changed baseline needs a new review.
     const plan = planPatch(page, form, patch); clean(plan.issues);
-    if (!plan.changes.length) {
+    const institutionChanged = form === 'management' && savedManagement &&
+      valueDifferences(savedManagement, page).some((d:{name:string}) => ['sponsor_nm','fund_nm'].includes(d.name));
+    if (!plan.changes.length && !institutionChanged) {
       page = await port.navigate('menu', {before:page, target, form}, signal);
     } else {
       signal.throwIfAborted();
-      page = (await port.request('fill', {before:page, target, form, patch})).page;
+      // The institution picker already filled the read-only controls on this page.
+      if(plan.changes.length)page = (await port.request('fill', {before:page, target, form, patch}, signal)).page;
       assertTarget(page, target); assertInput(page, form);
       const expected = page;
       page = await port.navigate('confirm', {before:page, target, form, expected}, signal);
       assertTarget(page, target);
       if (page.phase === 'unchanged' && formId(page) === form) {
+        if(institutionChanged)fail('verification_failed');
         page = await port.navigate('back', {before:page, target, form}, signal);
         assertTarget(page, target); assertInput(page, form); clean(valueDifferences(expected, page));
         page = await port.navigate('menu', {before:page, target, form}, signal);
@@ -87,7 +92,8 @@ export async function createNew(port: BrowserPort, target: import('./model').New
   let page = await port.read(); assertTarget(page,target); assertInput(page,'basic');
   assertUnchanged(baseline,page); clean(planPatch(page,'basic',patch).issues);
   if (String(patch.titlesj ?? '').replace(/\s+/g,' ').trim() !== target.scientificTitle.replace(/\s+/g,' ').trim()) fail('wrong_trial_or_final');
-  page = (await port.request('fill',{before:page,target,form:'basic',patch})).page;
+  signal.throwIfAborted();
+  page = (await port.request('fill',{before:page,target,form:'basic',patch},signal)).page;
   assertTarget(page,target); assertInput(page,'basic');
   const expected = page;
   page = await port.navigate('confirm',{before:page,target,form:'basic',expected},signal);

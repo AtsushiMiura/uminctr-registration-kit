@@ -40,7 +40,7 @@ export async function selectOtherInstitution(port:BrowserPort,target:Target,befo
   chrome.tabs.onCreated.addListener(onCreated);
   const deadline=Date.now()+5000;
   try {
-    await port.request('open-institution',{before,target,form:'management',institution:kind});
+    await port.request('open-institution',{before,target,form:'management',institution:kind},signal);
     let clicked=false;
     while(Date.now()<deadline){
       signal.throwIfAborted();

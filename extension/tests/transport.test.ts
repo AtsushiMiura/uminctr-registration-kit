@@ -30,3 +30,10 @@ test('Busy after navigation stops immediately without retrying the request or po
   } finally {clearTimeout(timer);}
  }
 });
+
+test('stop while connecting prevents dispatch',async()=>{
+ const controller=new AbortController();
+ const transport=new Transport(1);
+ transport.connect=async()=>controller.abort();
+ await assert.rejects(transport.request('fill',{},controller.signal),{name:'AbortError'});
+});
