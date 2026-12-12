@@ -30,6 +30,6 @@ export function suggestNames(entries: Entry[]) {
 
 export function reviewCount(entries: Entry[]) {
   const names=/^[iw]_(?:fname|mname|name)j?$/;
-  return entries.filter(e=>!e.resolved&&!names.test(e.field.name)).length +
+  return entries.filter(e=>!e.keep&&!e.resolved&&!names.test(e.field.name)).length +
     ['i','w'].filter(prefix=>entries.some(e=>!e.resolved&&names.test(e.field.name)&&e.field.name.startsWith(prefix+'_'))).length;
 }

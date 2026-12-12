@@ -52,3 +52,10 @@ test('new execution rejects stale input and a source title different from target
  port.page=blank();
  await assert.rejects(createNew(port,target,base,{titlesj:'別の試験'},signal()));assert.deepEqual(port.log,[]);
 });
+
+test('stop during initial read prevents even the first fill',async()=>{
+ const port=new NewBrowser(), controller=new AbortController();
+ port.read=async()=>{controller.abort();return blank();};
+ await assert.rejects(createNew(port,target,blank(),{titlesj:target.scientificTitle},controller.signal),{name:'AbortError'});
+ assert.deepEqual(port.log,[]);
+});
