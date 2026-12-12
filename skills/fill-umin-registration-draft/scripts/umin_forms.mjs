@@ -93,7 +93,9 @@ export function readDom() {
   const buttons = Array.from(document.querySelectorAll('input[type="submit"],input[type="button"],button')).map(e => ({
     label: clean(e.tagName === 'BUTTON' ? e.textContent : e.value), name: e.name, type: e.type,
     action: e.form?.action, method: e.form?.method,
-    overridden: !!e.form?.target || e.disabled || ['formaction','formmethod','formtarget'].some(a=>e.hasAttribute(a)),
+    overridden: !!e.form?.target || e.disabled || e.form !== e.closest('form') ||
+      !!e.closest('[hidden]') || e.checkVisibility?.({visibilityProperty:true}) === false ||
+      ['form','formaction','formmethod','formtarget'].some(a=>e.hasAttribute(a)),
   }));
   const body = document.body.innerText || document.body.textContent;
   const rows = Array.from(document.querySelectorAll('tr'));
@@ -232,9 +234,14 @@ export function confirmationIssues(expected, actual) {
     if (groups.length !== 1) { issues.push({name: first.name, code: 'confirmation_group_missing_or_ambiguous'}); continue; }
     const p = groups[0].paragraphs[first.paragraph];
     if (!p) { issues.push({name: first.name, code: 'confirmation_paragraph_missing'}); continue; }
+    if (first.language && (p.language !== first.language || !p.text.startsWith(first.language))) {
+      issues.push({name:first.name, code:'confirmation_language_mismatch'});
+      continue;
+    }
     for (const f of fields.filter(f => f.tag === 'textarea')) {
-      const raw = p.rawText?.replace(/^(日本語|英語)[ \t]*(?:\r?\n)?/, '');
-      if (typeof raw !== 'string' || canonical(raw).trim() !== canonical(f.value).trim()) {
+      let raw = typeof p.rawText === 'string' ? canonical(p.rawText) : undefined;
+      if (f.language) raw = raw?.startsWith(f.language) ? raw.slice(f.language.length).replace(/^[ \t]*\n?/, '') : undefined;
+      if (raw !== canonical(f.value)) {
         issues.push({name:f.name, code:'confirmation_line_mismatch'});
       }
     }
@@ -252,7 +259,7 @@ export function confirmationIssues(expected, actual) {
       wanted = fields.map(f => f.kind === 'checkbox' ? f.options.filter(([code]) => f.value.includes(code)).map(([,label]) => label).join(' ') :
         ['select', 'radio'].includes(f.kind) ? (f.value ? f.options.find(([code]) => code === f.value)?.[1] : '') : f.value).join(' ');
     }
-    const displayed = p.text.replace(/^(日本語|英語)\s*/, '');
+    const displayed = first.language ? p.text.slice(first.language.length) : p.text;
     const isDate = fields.every(f => /_(yyyy|mm|dd)$/.test(f.name));
     if (isDate ? displayed.replace(/\s+/g, '') !== wanted.replace(/\s+/g, '') : norm(displayed) !== norm(wanted)) {
       issues.push({name: fields.map(f => f.name).join(','), code: 'confirmation_value_mismatch'});
@@ -310,11 +317,7 @@ class UminSession {
   async openForm(id) {
     const page = await this.read();
     if (page.phase !== 'menu' || !catalog.forms[id]) throw new Error('Open a known form from the menu only.');
-    const action = draftAction(id);
-    this.checkAction(page, '入力', action);
-    const live = page.actions.find(a => a.replace(/^\.\//, '') === action.replace(/^\.\//, ''));
-    if (!live) throw new Error('Form action changed. Inspect the menu.');
-    await this.navigate(this.tab.playwright.locator(`form[action=${JSON.stringify(live)}]`).getByRole('button', {name:'入力', exact:true}));
+    await this.submit(page, '入力', draftAction(id));
     this.expected = null; this.confirmed = false;
     const next = await this.read();
     requireClean(schemaIssues(next, id));
@@ -354,16 +357,19 @@ class UminSession {
     this.expected = after;
     return {form:id, phase:'input', changed:plan.changes.length, verified:after.fields.length, differences:[], warnings:plan.warnings};
   }
-  checkAction(page, label, file) {
-    const action=this.config.baseUrl+file;
-    const buttons=page.buttons.filter(b=>b.label===label && b.action===action);
-    if(buttons.length!==1 || buttons[0].method!=='post' || buttons[0].overridden!==false) {
+  async submit(page, label, file = this.config.newBasic ? 'ctr_ins_f1.cgi' : draftAction(formId(page))) {
+    const action = this.config.baseUrl + file;
+    const forms = page.actions.filter(a => [file, './'+file, action].includes(a));
+    // The menu repeats 入力 once per form. Individual screens must have one
+    // unambiguous action even when another same-name control is hidden.
+    const buttons = page.buttons.filter(b => b.label === label && (page.phase !== 'menu' || b.action === action));
+    const [button] = buttons;
+    if (!file || forms.length !== 1 || buttons.length !== 1 || button.action !== action ||
+        button.type !== 'submit' || button.method !== 'post' || button.overridden !== false) {
       throw new Error('Unexpected form action or method.');
     }
-  }
-  async submit(page, label, file = this.config.newBasic ? 'ctr_ins_f1.cgi' : draftAction(formId(page))) {
-    this.checkAction(page, label, file);
-    await this.navigate(this.tab.playwright.getByRole('button', {name:label, exact:true}));
+    const form = this.tab.playwright.locator(`form[action=${JSON.stringify(forms[0])}][method="post" i]:not([target])`);
+    await this.navigate(form.getByRole('button', {name:label, exact:true}));
   }
   async confirm() {
     if (!this.expected) throw new Error('Call fill(), including an empty patch for verification, before confirming.');

@@ -72,6 +72,17 @@ test('abort prevents next navigation; production, foreign and final URLs are rej
  for(const url of ['https://example.com/cgi-bin/ctr_test/ctr_menu_form.cgi','https://center6.umin.ac.jp/cgi-bin/ctr/ctr_menu_form.cgi',BASE+'ctr_final.cgi',BASE+'nested/ctr_menu_form.cgi'])assert.throws(()=>assertUrl(url),/outside_scope/);
  assert.throws(()=>assertAction('https://invalid.example/submit','ctr_up_rec_f1.cgi',BASE),/unexpected_action/);
 });
+test('a swapped language label stops an otherwise identical confirmation before save',async()=>{
+ const port=new Fake();
+ const original=port.navigate.bind(port);
+ port.navigate=async(action,data,s)=>{
+  const result=await original(action,data,s);
+  if(action==='confirm')Object.assign(result.groups[0].paragraphs[0],{language:'英語',text:'英語 ABC',rawText:'英語\nABC'});
+  return result;
+ };
+ await assert.rejects(runAll(port,target,{basic:input()},{basic:{titlej:'ABC'}},signal(),()=>{}),/verification_failed/);
+ assert.deepEqual(port.log,['open','fill','confirm']);
+});
 test('confirmation rejects missing line breaks even if words are identical',async()=>{
  const port=new Fake();
  const original=port.navigate.bind(port);

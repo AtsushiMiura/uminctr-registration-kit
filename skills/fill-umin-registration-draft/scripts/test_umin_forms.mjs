@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {catalog, planPatch, confirmationIssues, valueDifferences, assertIdentity, createSession} from './umin_forms.mjs';
+import {MENU, catalog, planPatch, confirmationIssues, valueDifferences, assertIdentity, createSession} from './umin_forms.mjs';
 import {uminBytes, suggestAscii, validateText} from './umin_text.mjs';
 
 const input = (id='progress') => ({...structuredClone(catalog.forms[id]), phase:'input', groups:[], identity:{receipt:'T000000001',scientificTitle:'Fictional test'},
@@ -98,11 +98,14 @@ test('replacement is reviewable and never invents units or translations',()=>{
   assert.deepEqual(result.unresolved,['μ']); assert(result.replacements.length>0);
   assert.equal(source,'• Age ≥　２０\nDose 5 μg−10 μg');
 });
-test('confirmation rejects lost numbering and swapped language values',()=>{
+test('confirmation rejects lost numbering while the other language still matches',()=>{
   const p=input('design'); p.fields=p.fields.filter(f=>['incj','inc'].includes(f.name));
   p.fields[0].value='1. 第一条件\n2. 第二条件'; p.fields[1].value='1. First\n2. Second';
-  const group={heading:p.fields[0].heading,section:p.fields[0].section,paragraphs:[{text:'日本語 第一条件 第二条件',rows:[]},{text:'英語 1. First 2. Second',rows:[]}]};
-  assert(confirmationIssues(p,{groups:[group]}).some(i=>i.name==='incj'));
+  const group={heading:p.fields[0].heading,section:p.fields[0].section,paragraphs:[
+    {language:'日本語',text:'日本語 第一条件 第二条件',rawText:'日本語\n第一条件\n第二条件'},
+    {language:'英語',text:'英語 1. First 2. Second',rawText:'英語\n1. First\n2. Second'},
+  ]};
+  assert.deepEqual(confirmationIssues(p,{groups:[group]}).map(i=>i.code),['confirmation_line_mismatch','confirmation_value_mismatch']);
 });
 
 test('new sessions reject existing, populated and out-of-scope basic forms',async()=>{
@@ -137,21 +140,54 @@ test('duplicate logical fields and flattened lines stop validation',()=>{
  assert.ok(planPatch(page,'design',{}).issues.some(i=>i.code==='duplicate_field'));
  const f=page.fields.find(f=>f.name==='incj');
  f.value='1. A\n2. B';
- const paragraph={text:'日本語 1. A 2. B', rawText:'日本語\n1. A 2. B'};
+ const paragraph={language:'日本語',text:'日本語 1. A 2. B', rawText:'日本語\n1. A 2. B'};
  const actual={groups:[{section:f.section,heading:f.heading,paragraphs:[paragraph]}]};
  assert.ok(confirmationIssues({fields:[f]},actual).length);
  paragraph.rawText='日本語\r\n1. A\r\n2. B';
  assert.deepEqual(confirmationIssues({fields:[f]},actual),[]);
 });
 
+test('only the separator after the language label is removed from multiline text',()=>{
+ const f=input().fields.find(f=>f.tag==='textarea' && f.language==='日本語');
+ const group={section:f.section,heading:f.heading,paragraphs:[]};
+ for(const value of ['\n1. A','1. A\n','\n1. A\n']){
+  f.value=value;
+  const p=group.paragraphs[f.paragraph]={language:'日本語',text:'日本語 1. A',rawText:'日本語\r\n'+value};
+  assert.deepEqual(confirmationIssues({fields:[f]},{groups:[group]}),[]);
+  p.rawText='日本語\n1. A';
+  assert.deepEqual(confirmationIssues({fields:[f]},{groups:[group]}),[{name:f.name,code:'confirmation_line_mismatch'}]);
+ }
+});
+
+test('confirmation checks the language even when the value is identical',()=>{
+ for(const name of ['titlej','title','i_fnamej']){
+  const f=input(name==='i_fnamej'?'management':'basic').fields.find(f=>f.name===name);
+  f.value='ABC';
+  const group={section:f.section,heading:f.heading,paragraphs:[]};
+  for(const language of [f.language,f.language==='日本語'?'英語':'日本語','']){
+   group.paragraphs[f.paragraph]={language,text:language+' ABC',rawText:language+'\nABC',rows:[[f.rowLabel,'ABC']]};
+   const issues=confirmationIssues({fields:[f]},{groups:[group]});
+   assert.deepEqual(issues,language===f.language?[]:[{name,code:'confirmation_language_mismatch'}]);
+  }
+ }
+});
+
 test('an individual form action requires the expected POST destination',async()=>{
  const page=input('progress');
  const url=catalog.origin+catalog.practicePath+'ctr_up_rec_f6.cgi';
- const button={label:'確認画面へ',action:url,method:'get',overridden:false};
+ const button={label:'確認画面へ',type:'submit',action:url,method:'get',overridden:false};
  page.buttons=[button];
  let clicks=0;
  const tab={url:async()=>url,playwright:{evaluate:async()=>page,
-   getByRole:()=>({count:async()=>1,click:async()=>{clicks++;}}),
+   getByRole:()=>assert.fail('must only search inside the verified form'),
+   locator:selector=>{
+     assert.match(selector,/form\[action="ctr_up_rec_f6\.cgi"\]/);
+     return {getByRole:(role,options)=>{
+       assert.equal(role,'button');
+       assert.deepEqual(options,{name:'確認画面へ',exact:true});
+       return {count:async()=>1,click:async()=>{clicks++;}};
+     }};
+   },
    expectNavigation:async fn=>{await fn();throw Error('test navigation');}}};
  const session=createSession(tab,page.identity);
  await session.fill('progress',{});
@@ -161,6 +197,32 @@ test('an individual form action requires the expected POST destination',async()=
  await assert.rejects(session.confirm(),/action/);
  assert.equal(clicks,0);
  button.action=url;
+ page.buttons.push({...button,action:url.replace('rec','reg')});
+ await assert.rejects(session.confirm(),/action/);
+ assert.equal(clicks,0);
+ page.buttons.pop();
  await assert.rejects(session.confirm(),/test navigation/);
+ assert.equal(clicks,1);
+});
+
+test('the menu can repeat 入力 across forms but only the requested POST is opened',async()=>{
+ const base=catalog.origin+catalog.practicePath;
+ const next=input('progress');
+ const menu={phase:'menu',heading:MENU,identity:next.identity,actions:['ctr_up_rec_f1.cgi','./ctr_up_rec_f6.cgi']};
+ menu.buttons=menu.actions.map(a=>({label:'入力',type:'submit',method:'post',action:new URL(a,base).href,overridden:false}));
+ let page=menu,clicks=0;
+ const tab={url:async()=>base+(page===menu?'ctr_menu_form.cgi':'ctr_up_rec_f6.cgi'),playwright:{
+   evaluate:async()=>page,expectNavigation:fn=>fn(),
+   locator:selector=>{
+     assert.match(selector,/form\[action="\.\/ctr_up_rec_f6\.cgi"\]/);
+     return {getByRole:()=>({count:async()=>1,click:async()=>{clicks++;page=next;}})};
+   },
+ }};
+ const session=createSession(tab,next.identity);
+ menu.buttons[1].overridden=true;
+ await assert.rejects(session.openForm('progress'),/action/);
+ assert.equal(clicks,0);
+ menu.buttons[1].overridden=false;
+ assert.equal((await session.openForm('progress')).form,'progress');
  assert.equal(clicks,1);
 });
