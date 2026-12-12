@@ -7,6 +7,7 @@ export interface Field {
   options?: string[][]; datePart?: string; maxLength?: number | null; value: Value;
 }
 export interface Page {
+  inputErrors?: {name:string;code:'past_disclosure_date'|'invalid_input'}[];
   heading: string; identity: {receipt?: string; scientificTitle?: string}; phase: string;
   fields: Field[]; groups: any[]; buttons: {label: string; name: string; type: string}[];
   actions: string[]; url: string; documentId: string;
@@ -16,6 +17,9 @@ export interface NewTarget {newBasic: true; scientificTitle: string; tabId: numb
 export type OperationTarget = Target | NewTarget;
 export interface Entry {form: string; field: Field; value: Value; source: string; issue: string; resolved: boolean; keep: boolean}
 export class Stop extends Error {constructor(public code: string) {super(code);}}
+export class InputRejected extends Stop {
+  constructor(public form:string, public page:Page) {super('input_rejected');}
+}
 export function fail(code: string): never {throw new Stop(code);}
 export const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export const normalized = (s: string) => s.normalize('NFKC').replace(/\s+/g, '');

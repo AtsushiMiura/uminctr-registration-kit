@@ -16,7 +16,7 @@ export const sameValue = (a, b) => same(canonical(a), canonical(b));
 export function readDom() {
   const clean = value => (value || '').replace(/\s+/g, ' ').trim();
   const selector = 'textarea,input:not([type="hidden"]):not([type="submit"]):not([type="button"]),select';
-  const fields = [], groups = [];
+  const fields = [], groups = [], inputErrors = [];
   let section = '';
   for (const h of document.querySelectorAll('h2,h3')) {
     if (h.tagName === 'H2') { section = clean(h.textContent); continue; }
@@ -45,6 +45,19 @@ export function readDom() {
         options: kind === 'select' ? Array.from(e.options).map(o => [o.value, clean(o.textContent)]) : ['checkbox', 'radio'].includes(kind) ? peers.map(o => [o.value, clean(Array.from(o.labels || []).map(l => l.textContent).join(' '))]) : undefined,
       });
     }
+    // UMIN places the rejection between the field heading and the controls.
+    // Match only known messages here, never free text, values or red instructions.
+    const notice = h.nextElementSibling;
+    if (!seen.size || !notice?.matches('font[color="#ff0000" i],font[color="red" i]') ||
+        notice.closest('[hidden]') || notice.checkVisibility?.({visibilityProperty:true}) === false) continue;
+    const [name] = seen;
+    const message = clean(notice.textContent);
+    if (message === '過去の日付が入力されています。' && name === 'discldt_yyyy' &&
+        seen.has('discldt_mm') && seen.has('discldt_dd')) {
+      inputErrors.push({name, code:'past_disclosure_date'});
+    } else if (['入力されていません。','選択されていません。','入力内容に誤りがあります。','入力された値が不正です。'].includes(message)) {
+      inputErrors.push({name, code:'invalid_input'});
+    }
   }
   const heading = clean(document.querySelector('h1')?.textContent);
   const buttons = Array.from(document.querySelectorAll('input[type="submit"],input[type="button"],button')).map(e => ({
@@ -68,6 +81,7 @@ export function readDom() {
     /入力内容を確認してください。修正を行う場合は/.test(body) && buttons.some(b => b.label === '登録') ? 'confirm' :
     fields.length ? 'input' : 'unknown';
   return { heading, identity, phase, fields, groups, buttons,
+    ...(phase === 'input' && inputErrors.length ? {inputErrors} : {}),
     actions: Array.from(document.forms).map(f => f.getAttribute('action')) };
 }
 

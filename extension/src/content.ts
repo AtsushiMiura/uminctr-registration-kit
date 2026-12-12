@@ -1,9 +1,14 @@
 import {readDom, formId} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {assertUrl, assertTarget, assertInput, assertUnchanged, assertPatch, assertConfirmation, assertAction, expectedAction, clean, entryLink} from './policy';
 import {valueDifferences} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
-import {fail, Stop, type Page, type OperationTarget, type Patch} from './model';
+import {fail, Stop, type Field, type Page, type OperationTarget, type Patch} from './model';
 import {institutionOpenButton,type InstitutionKind} from './institution';
-interface Request {id: number; action: string; target?: OperationTarget; form?: string; before?: Page; expected?: Page; patch?: Patch; institution?: InstitutionKind}
+interface Request {id: number; action: string; target?: OperationTarget; form?: string; before?: Page; expected?: Page; patch?: Patch; institution?: InstitutionKind; name?: string}
+function controlsFor(field: Field) {
+  const controls = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,textarea,select')].filter(e => e.name === field.name && !(e instanceof HTMLInputElement && e.type === 'hidden'));
+  if (controls.length !== field.count) fail('verification_failed');
+  return controls;
+}
 const key = '__uminCtrContentV1';
 const globals = globalThis as typeof globalThis & {[key: string]: unknown};
 if (!globals[key]) {
@@ -42,7 +47,18 @@ if (!globals[key]) {
         assertUnchanged(request.before, page);
         const form = request.form || '';
         const isNew = 'newBasic' in request.target;
-        if (isNew && (form !== 'basic' || !['fill','confirm','save','menu'].includes(request.action))) fail('wrong_phase');
+        if (isNew && (form !== 'basic' || !['fill','confirm','save','menu','focus-error'].includes(request.action))) fail('wrong_phase');
+        if (request.action === 'focus-error') {
+          assertInput(page, form);
+          const field = page.fields.find(f => f.name === request.name);
+          if (!field || !page.inputErrors?.some(i => i.name === request.name)) fail('stale_page');
+          const control = controlsFor(field).find(e => !e.disabled && !e.closest('[hidden]') &&
+            e.getClientRects().length && e.checkVisibility?.({visibilityProperty:true}) !== false);
+          if (!control) fail('stale_page');
+          control.scrollIntoView({block:'center'});
+          control.focus({preventScroll:true});
+          port.postMessage({id:request.id, ok:true}); return;
+        }
         if(request.action==='open-institution'){
           if(form!=='management')fail('wrong_phase');assertInput(page,'management');
           const kind=request.institution;if(kind!=='sponsors' && kind!=='funds')fail('institution_manual');
@@ -74,9 +90,7 @@ if (!globals[key]) {
             if (!Object.hasOwn(patch, field.name)) continue;
             const value = patch[field.name];
             if (field.readOnly || field.disabled) fail('readonly_field');
-            const controls = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,textarea,select')].filter(e => e.name === field.name && !(e instanceof HTMLInputElement && e.type === 'hidden'));
-            if (controls.length !== field.count) fail('verification_failed');
-            for (const control of controls) {
+            for (const control of controlsFor(field)) {
               if (control instanceof HTMLInputElement && ['checkbox','radio'].includes(control.type)) {
                 const checked = Array.isArray(value) ? value.includes(control.value) : value === control.value;
                 if (control.checked !== checked) {control.checked = checked; control.dispatchEvent(new Event('input', {bubbles:true})); control.dispatchEvent(new Event('change', {bubbles:true}));}
