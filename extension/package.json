@@ -14,5 +14,5 @@
     "package": "node scripts/build.mjs --zip"
   },
   "dependencies": {"mammoth": "1.13.1", "jszip": "3.10.2"},
-  "devDependencies": {"@types/chrome": "0.3.10", "@types/node": "26.6.12", "@types/jsdom": "27.0.0", "esbuild": "0.28.2", "jsdom": "31.2.0", "tsx": "4.23.15", "typescript": "5.9.3"}
+  "devDependencies": {"@types/chrome": "0.3.10", "@types/node": "26.6.12", "@types/jsdom": "30.0.0", "esbuild": "0.28.2", "jsdom": "31.2.0", "tsx": "4.23.15", "typescript": "7.0.2"}
 }
