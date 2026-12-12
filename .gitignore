@@ -2,7 +2,7 @@
 __pycache__/
 *.py[cod]
 .venv/
-# 案件資料と生成物はリポジトリ外で管理する
+# 作業用の資料と検証結果
 work/
 outputs/
 .yomiyasu/
@@ -17,5 +17,6 @@ outputs/
 
 # Chrome extension dependencies and builds
 node_modules/
+/dist/
 extension/dist/
 extension/dist-production/
