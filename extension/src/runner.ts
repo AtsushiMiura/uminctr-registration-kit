@@ -1,6 +1,6 @@
 import {planPatch, valueDifferences, formId} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {assertTarget, assertInput, assertConfirmation, assertUnchanged, clean, entryLink, validReceipt, assertUrl} from './policy';
-import {fail, formNames, type Page, type Patch, type Target} from './model';
+import {fail, formNames, InputRejected, type Page, type Patch, type Target} from './model';
 export interface BrowserPort {
  read(): Promise<Page>;
  request(action: string, data?: object, signal?: AbortSignal): Promise<any>;
@@ -9,6 +9,15 @@ export interface BrowserPort {
 export type SaveStage = 'editing'|'saving'|'saved'|'unchanged';
 type OnStage = (form:string,stage:SaveStage)=>void;
 export type Baselines = Record<string, Page>;
+
+// An inline rejection is recoverable only before a save request, on the same form.
+function checkConfirmation(form:string, expected:Page, page:Page) {
+  if(page.phase==='input' && page.inputErrors?.length) {
+    assertInput(page,form);
+    throw new InputRejected(form,page);
+  }
+  assertConfirmation(expected,page);
+}
 export async function inspectAll(port: BrowserPort, target: Target, ids: string[], signal: AbortSignal, progress: (text: string) => void, keepManagementOpen = false): Promise<Baselines> {
   let page = await port.read(); assertTarget(page, target);
   if (page.phase !== 'menu') fail('start_at_menu');
@@ -64,7 +73,7 @@ export async function runAll(port: BrowserPort, target: Target, baseline: Baseli
         onStage?.(form,'unchanged');
         page = await port.navigate('menu', {before:page, target, form}, signal);
       } else {
-        assertConfirmation(expected, page);
+        checkConfirmation(form,expected,page);
         signal.throwIfAborted(); onStage?.(form,'saving');
         progress(`${formNames[form]}：保存し、保存結果を照合中`);
         page = await port.navigate('save', {before:page, target, form, expected}, signal);
@@ -103,7 +112,7 @@ export async function createNew(port: BrowserPort, target: import('./model').New
   assertTarget(page,target); assertInput(page,'basic');
   const expected = page;
   page = await port.navigate('confirm',{before:page,target,form:'basic',expected},signal);
-  assertTarget(page,target); assertConfirmation(expected,page);
+  assertTarget(page,target); checkConfirmation('basic',expected,page);
   signal.throwIfAborted(); onStage?.('basic','saving');
   page = await port.navigate('save',{before:page,target,form:'basic',expected},signal);
   assertTarget(page,target); assertConfirmation(expected,page,'saved');

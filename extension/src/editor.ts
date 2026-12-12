@@ -20,6 +20,8 @@ export const validationMessages: Record<string,string> = {
  use_institution_picker:'UMIN画面で機関を選択してください。',
  specify_all_date_parts_including_blanks:'日付は年・月・日をまとめて指定してください。空欄にする部分も対象に含めてください。',
  invalid_calendar_date:'存在しない日付です。年・月・日を確認してください。',
+ past_disclosure_date:'過去の日付が入力されています。一般公開の予定日を確認し、本日（日本時間）以降の日付を指定してください。',
+ invalid_input:'UMINで入力エラーになりました。該当欄の内容と画面の案内を確認してください。',
  ascii_required:'使用できない文字が含まれています。半角英数字・半角記号を使ってください。',
  control_character:'タブなどの制御文字が含まれています。',
  single_line_field:'改行できない入力欄に改行が含まれています。',

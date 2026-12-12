@@ -31,6 +31,37 @@ test('content adapter writes and re-reads correct fields without clicking save',
  assert.equal(result.ok,true);assert.equal(s.w.document.querySelector('[name=titlej]').value,'架空の入力');
  assert.equal(s.w.document.querySelector('[name=region][value="01"]').checked,true);assert.equal(clicks,0);s.browser.window.close();
 });
+test('focus-error centers only a rejected field without editing or submitting new or resumed drafts',async()=>{
+ for(const fresh of [false,true]){
+  let body=html().replace('</h3>','</h3><font color="#FF0000">入力されていません。</font>');
+  if(fresh)body=body.replace(/<table>.*?<\/table>/,'').replaceAll('ctr_up_rec_f1.cgi','ctr_ins_f1.cgi');
+  const s=await session(body,BASE+(fresh?'ctr_ins_f1.cgi':'ctr_up_rec_f1.cgi'));
+  const target=fresh?{newBasic:true,scientificTitle:s.target.scientificTitle,tabId:1}:s.target;
+  const doc=s.w.document, field=doc.querySelector('[name=titlej]');
+  const events:string[]=[];
+  for(const type of ['click','submit','input','change'])doc.addEventListener(type,()=>events.push(type));
+  field.scrollIntoView=({block}:ScrollIntoViewOptions)=>events.push(String(block));
+  const result=s.send({action:'focus-error',before:s.before,target,form:'basic',name:'titlej'});
+  assert.equal(result.ok,true);
+  assert.equal(doc.activeElement,field);
+  assert.deepEqual(events,['center']);
+  s.browser.window.close();
+ }
+});
+test('focus-error rejects an unrelated field, hidden control, changed page or cleared rejection',async()=>{
+ const s=await session(html().replace('</h3>','</h3><font color="#FF0000">入力されていません。</font>'));
+ const doc=s.w.document, field=doc.querySelector('[name=titlej]');
+ let scrolls=0;s.w.HTMLElement.prototype.scrollIntoView=()=>scrolls++;
+ const request={action:'focus-error',before:s.before,target:s.target,form:'basic',name:'titlej'};
+ assert.equal(s.send({...request,name:'title'}).ok,false);
+ assert.equal(s.send({...request,form:'management'}).ok,false);
+ assert.equal(s.send({...request,target:{...s.target,receipt:'T000000002'}}).ok,false);
+ field.hidden=true;assert.equal(s.send(request).ok,false);field.hidden=false;
+ field.value='架空の変更';assert.equal(s.send(request).ok,false);field.value='';
+ doc.querySelector('font').remove();assert.equal(s.send(request).ok,false);
+ assert.equal(scrolls,0);assert.equal(doc.activeElement,doc.body);
+ s.browser.window.close();
+});
 test('an exact Busy page stops reads and saves in either environment without clicking',async()=>{
  for(const production of [false,true]){
   const url=(production?'https://center6.umin.ac.jp/cgi-bin/ctr/':BASE)+'ctr_up_rec_f5.cgi';

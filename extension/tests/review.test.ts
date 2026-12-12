@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ageParts,nameCandidate,suggestNames,reviewCount} from '../src/review';
+import {ageParts,nameCandidate,suggestNames,reviewCount,unitIssues} from '../src/review';
 import {renderUnit} from '../src/editor';
 import {renderPerson} from '../src/person-editor';
 import {parseConverted} from '../src/parser';
@@ -44,8 +44,23 @@ test('name suggestions never replace edited or unsupported values',async()=>{
  given.value='';given.issue='書式を完全に読み取れません';suggestNames(entries);assert.equal(given.value,'');
 });
 
-test('calendar fields share a label, confirmation, validation and keep state',async()=>{
+test('only a proposed disclosure before today in Japan needs review',async t=>{
+ const entries=await parse({'18:1:1':p('2030年1月1日'),'21:2:1':p('2029年12月31日')});
+ const disclosure=entries.filter(e=>e.field.name.startsWith('discldt_'));
+ const protocol=entries.filter(e=>e.field.name.startsWith('prtdt_'));
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2030-01-01T14:59:59Z')});
+ assert.equal(reviewCount(disclosure),0);
+ t.mock.timers.tick(1000); // Midnight in Japan, still January 1 UTC.
+ assert.deepEqual(unitIssues(disclosure),[{name:'discldt_yyyy',code:'past_disclosure_date'}]);
+ assert.equal(reviewCount(disclosure),1);
+ assert.equal(reviewCount(protocol),0);
+ for(const entry of disclosure)entry.keep=true;
+ assert.equal(reviewCount(disclosure),0);
+});
+
+test('calendar fields share a label, confirmation, validation and keep state',async t=>{
  const entries=await parse({'18:1:1':p('2028年2月29日')});
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2024-02-28T00:00:00Z')});
  const unit=entries.filter(e=>e.field.name.startsWith('discldt_'));
  const box=renderUnit(unit,()=>{});document.body.append(box);
  const year=box.querySelector<HTMLInputElement>('#field-discldt_yyyy')!;
