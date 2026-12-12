@@ -127,30 +127,56 @@ test('panel keeps uncertainty separate from keeping a value, and asks permission
  keep('field-diseasej').click();
  assert.equal(get('run').disabled,true);
  assert.equal(doc.querySelector('#review input'),null);
- // Lose the response after dispatch. The displayed result must not claim success.
+ // Distinguish a failed transition before save from an unknown save result.
  await preflight();
  const calls:string[]=[];
+ let rejectConfirmation=true;
  Object.assign(Transport.prototype,{
    request:async(action:string,{patch}:{patch:Patch})=>{
      calls.push(action);
      for(const field of page.fields)if(Object.hasOwn(patch,field.name))field.value=patch[field.name];
      return {page:structuredClone(page)};
    },
-   navigate:async(action:string,{expected}:{expected:Page})=>{
+   navigate:async(action:string,{form,expected}:{form:string;expected:Page})=>{
      calls.push(action);
      if(action==='save')throw new Stop('server_busy_page');
-     page=action==='open'?structuredClone(purpose):confirmed(expected);
+     if(action==='open')page=structuredClone(form==='basic'?basic:purpose);
+     else if(action==='menu')page=menu();
+     else if(rejectConfirmation)page={...structuredClone(expected),documentId:'unrecognized-input'};
+     else page=confirmed(expected);
      return structuredClone(page);
    }
  });
+ const checkStop=(operation:RegExp,...messages:RegExp[])=>{
+   const context=get('stop-context');
+   assert.ok(context && !context.hidden,'the stop context should be visible');
+   const location=context.querySelector('strong')!.textContent!;
+   assert.match(location,/目的/);assert.match(location,operation);
+   for(const message of messages)assert.match(context.textContent!,message);
+   assert.match(get('umin-count').textContent!,/入力エラー\s*0件/);
+ };
+ doc.querySelector<HTMLInputElement>('#review input')!.click();
+ get('run').click();await new Promise(r=>setImmediate(r));
+ assert.deepEqual(calls,['open','fill','confirm']);
+ assert.equal(get('result-purpose').textContent,'保存前に停止');
+ checkStop(/確認画面/,/保存前/,/想定した画面/);
+ assert.equal(get('run').disabled,true);
+
+ // After deliberately returning to the menu, recheck and approve a new attempt.
+ rejectConfirmation=false;page=menu();calls.length=0;
+ await preflight();
+ assert.deepEqual(calls,['open','menu','open','menu']);
+ calls.length=0;
  doc.querySelector<HTMLInputElement>('#review input')!.click();
  get('run').click();assert.equal(get('stop').hidden,false);
  await new Promise(r=>setImmediate(r));
  assert.deepEqual(calls,['open','fill','confirm','save']);
  assert.equal(get('result-purpose').textContent,'結果不明');
+ checkStop(/保存/,/結果不明/,/混雑/);
  assert.equal(get('stop').hidden,true);assert.equal(get('run').disabled,true);
  assert.ok(get('recovery').hasAttribute('open'));
  get('resume').click();
+ checkStop(/保存/,/結果不明/,/混雑/);
  assert.equal(queries,1);assert.equal(get('field-titlesj').value,'架空の検証試験');
  page=menu();page.identity.receipt=page.identity.receipt!.replace(/.$/,'2');
  await preflight();

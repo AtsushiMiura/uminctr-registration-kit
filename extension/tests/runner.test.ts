@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inspectAll,runAll,type BrowserPort} from '../src/runner';
-import {assertAction,assertUrl,BASE} from '../src/policy';
+import {inspectAll,inspectNew,runAll,createNew,type BrowserPort,type Operation} from '../src/runner';
+import {assertAction,assertUrl,BASE,ENTRY} from '../src/policy';
 import type {Page,Patch} from '../src/model';
 import {input,menu,confirmed} from './helpers';
 const target={tabId:1,receipt:'T000000001',scientificTitle:'架空の検証試験'};
@@ -156,7 +156,9 @@ test('an unchanged response must agree with the saved values, not the rejected i
    if(action==='confirm'){port.log.push(action);return confirmed(data.expected,'unchanged');}
    return navigate(action,data,s);
   };
-  const run=runAll(port,target,{purpose:await port.read()},{purpose:{diseasej:restore?'':'架空の修正'}},signal(),()=>{},input('purpose'));
+  const operations:Operation[]=[];
+  const run=runAll(port,target,{purpose:await port.read()},{purpose:{diseasej:restore?'':'架空の修正'}},signal(),()=>{},
+   input('purpose'),undefined,(form,op)=>{assert.equal(form,'purpose');operations.push(op);});
   if(restore){
    await run;
    assert.deepEqual(port.log,['fill','confirm','back','menu']);
@@ -164,6 +166,7 @@ test('an unchanged response must agree with the saved values, not the rejected i
    await assert.rejects(run,/verification_failed/);
    assert.deepEqual(port.log,['confirm']);
   }
+  assert.deepEqual(operations,['inspect',...port.log]);
  }
 });
 
@@ -176,4 +179,49 @@ test('a rejection-like page after a save is never offered for correction or resu
  };
  await assert.rejects(runAll(port,target,{purpose:await port.read()},{purpose:{}},signal(),()=>{},input('purpose')),/wrong_phase/);
  assert.deepEqual(port.log,['confirm','save']);
+});
+
+test('the last operation identifies an unexpected stop before, during or after a save',async()=>{
+ for(const failure of ['inspect','open','fill','confirm','save','menu']){
+  const port=new Fake();
+  const operations:Operation[]=[],stages:string[]=[];
+  const navigate=port.navigate.bind(port);
+  if(failure==='inspect')port.read=async()=>{throw new Error('unexpected');};
+  if(failure==='fill')port.request=async()=>{throw new Error('unexpected');};
+  port.navigate=async(action,data,s)=>{
+   if(action===failure)throw new Error('unexpected');
+   return navigate(action,data,s);
+  };
+  await assert.rejects(runAll(port,target,{purpose:input('purpose')},{purpose:{diseasej:'架空'}},signal(),()=>{},
+    undefined,(_,stage)=>stages.push(stage),(form,op)=>{
+     assert.equal(form,op==='inspect'?'':'purpose');
+     operations.push(op);
+    }),/unexpected/);
+  assert.equal(operations.at(-1),failure);
+  assert.equal(operations.filter(op=>op==='save').length,['save','menu'].includes(failure)?1:0);
+  if(failure==='menu')assert.equal(stages.at(-1),'saved');
+ }
+});
+
+test('preflight and new creation report only the operations attempted before a failure',async()=>{
+ const port=new Fake(),operations:[string,Operation][]=[];
+ const record=(form:string,op:Operation)=>operations.push([form,op]);
+ const navigate=port.navigate.bind(port);
+ port.navigate=async(action,data,s)=>{
+  if(action==='menu')throw new Error('unexpected');
+  if(action==='open-new'){
+   port.page={...input(),identity:{},url:BASE+'ctr_ins_f1.cgi'};
+   return port.read();
+  }
+  return navigate(action,data,s);
+ };
+ await assert.rejects(inspectAll(port,target,['purpose','design'],signal(),()=>{},false,record),/unexpected/);
+ assert.deepEqual(operations,[['','inspect'],['purpose','open'],['purpose','menu']]);
+ operations.length=0;
+ const fresh={newBasic:true as const,tabId:1,scientificTitle:target.scientificTitle};
+ port.page={...menu(),url:ENTRY,phase:'unknown',identity:{}};
+ const before=await inspectNew(port,fresh,signal(),record);
+ port.uncertain=true;
+ await assert.rejects(createNew(port,fresh,before,{titlesj:fresh.scientificTitle},signal(),undefined,record),/response lost/);
+ assert.deepEqual(operations,[['basic','inspect'],['basic','open'],['basic','inspect'],['basic','fill'],['basic','confirm'],['basic','save']]);
 });

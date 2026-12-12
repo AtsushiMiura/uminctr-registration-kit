@@ -84,7 +84,22 @@ nav button:focus-visible { outline-offset: -3px; }
 .step + .step { margin-top: var(--s2); }
 .scope, .issue, .notice { padding: var(--s2) var(--s3); background: var(--tint); border-left: 3px solid var(--brand); font-size: var(--small); }
 .issue { background: var(--warning); border-color: var(--danger); color: var(--danger); }
-#input-errors { display: grid; gap: var(--s2); }
+#check-counts {
+  display: grid; grid-template-columns: .9fr 1.1fr; gap: var(--s1);
+  border-top: 1px solid var(--line); padding-block: var(--s1);
+}
+#check-counts button { font-size: var(--small); padding: var(--s1); border-color: transparent; }
+#word-count { background: var(--tint); }
+#umin-count.has-errors { color: var(--danger); background: var(--warning); border-color: var(--danger); }
+#input-errors, .umin-error, #stop-context { display: grid; gap: var(--s2); }
+#input-errors h3, .umin-error strong, #stop-context h3 { color: var(--danger); }
+.umin-error {
+  padding: var(--s3); border: 1px solid var(--danger); border-radius: var(--radius);
+  font-size: var(--small); background: var(--paper);
+}
+.umin-error summary { font-size: var(--small); }
+.field[data-umin-error] { border-left: 3px solid var(--danger); padding-left: var(--s2); }
+.umin-note { margin: 0; }
 label { display: block; }
 label:has(input[type=checkbox]) {
   display: flex; align-items: center; gap: var(--s2); min-height: 40px; font-size: var(--small);
