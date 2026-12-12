@@ -14,8 +14,9 @@ export type Baselines = Record<string, Page>;
 
 // An inline rejection is recoverable only before a save request, on the same form.
 function checkConfirmation(form:string, expected:Page, page:Page) {
-  if(page.phase==='input' && page.inputErrors?.length) {
+  if(page.phase==='input') {
     assertInput(page,form);
+    if(!page.inputErrors?.length)fail('unidentified_input');
     throw new InputRejected(form,page);
   }
   assertConfirmation(expected,page);

@@ -22,10 +22,13 @@ export function errorItem(record:UminError, entries:Entry[], onEdit:()=>void, on
     ? [...new Set([field.section,field.heading,issue.language??''].map(s=>s.split('/')[0]).filter(Boolean))].join(' ＞ ')
     : fieldLabel(field).replaceAll(' ・ ',' ＞ ');
   const item=node('section','','umin-error');
+  item.dataset.state=state;
   const status=state==='reviewed'?'修正内容を照合済み・保存待ち':state==='unknown'?'保存結果不明':'修正・再照合が必要';
-  item.append(node('strong',formNames[form]+' ＞ '+label),
+  const prefix=formNames[form]+' ＞ ';
+  const message=validationMessages[issue.code];
+  item.append(node('strong',label.startsWith(prefix)?label:prefix+label),
     node('p','確認画面への移動時に停止（保存前）　'+status,'hint'),
-    node('p',validationMessages[issue.code],'error'));
+    state==='rejected' ? node('p',message,'error') : node('p','指摘時の理由　'+message.split('。')[0]+'。','hint'));
   const value=node('details');
   const lines=Object.entries(rejected).map(([name,v])=>{
     const f=entries.find(e=>e.form===form && e.field.name===name)!.field;

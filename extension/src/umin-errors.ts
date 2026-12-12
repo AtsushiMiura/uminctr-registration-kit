@@ -1,5 +1,5 @@
 import {sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
-import type {InputRejected, Page, Patch} from './model';
+import {blank,type InputRejected,type Page,type Patch} from './model';
 
 type Issue = NonNullable<Page['inputErrors']>[number];
 export type UminError = {
@@ -30,11 +30,12 @@ export function captureErrors(error:InputRejected):UminError[] {
 // Require a different value, matching the reviewed draft, for this exact group.
 export function recheckError(record:UminError, saved:Page, patch:Patch) {
   let changed=false, matches=true;
+  const missing=record.issue.code==='missing_input'||record.issue.code==='missing_selection';
   for(const [name,old] of Object.entries(record.rejected)){
     const field=saved.fields.find(f=>f.name===name);
     if(!field)return 'rejected';
     const desired=patch[name]??field.value;
-    if(!sameValue(old,desired))changed=true;
+    if(missing ? blank(old)&&!blank(desired) : !sameValue(old,desired))changed=true;
     if(!sameValue(desired,field.value))matches=false;
   }
   if(!changed)return 'rejected';
