@@ -31,12 +31,16 @@ export function suggestNames(entries: Entry[]) {
 
 export const personName = /^[iw]_(?:fname|mname|name)j?$/;
 
+// Live UMIN fields have names but no catalog datePart metadata.
+export function reviewKey(name:string) {
+  return personName.test(name) ? name[0]+'_person' : name.replace(/_(yyyy|mm|dd)$/,'');
+}
+
 // One confirmation per person or date, without changing the underlying patch keys.
 export function reviewUnits(entries: Entry[]) {
   const units = new Map<string,Entry[]>();
   for (const entry of entries) {
-    const {name,datePart} = entry.field;
-    const key = personName.test(name) ? name[0] : datePart ? name.slice(0,-datePart.length) : name;
+    const key = reviewKey(entry.field.name);
     const unit = units.get(key) ?? [];
     unit.push(entry);
     units.set(key,unit);

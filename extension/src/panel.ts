@@ -10,7 +10,7 @@ const MAX_FILE = 10 * 1024 * 1024;
 import {Stop, InputRejected, fail, blank, formNames as names, type Entry, type Page, type Patch, type Target, type NewTarget} from './model';
 import {Transport} from './transport';
 import {inspectAll, runAll, inspectNew, createNew, type Baselines, type SaveStage, type Operation} from './runner';
-import {planPatch,sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
+import {isRequiredField,planPatch,sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {BASE,ENVIRONMENT_LABEL,PRODUCTION,assertTarget,assertInput} from './policy';
 import {selectOtherInstitution} from './institution';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -68,7 +68,8 @@ let correction:Correction|undefined;
 let uminErrors:UminError[]=[];
 // Only the fields found blank in the last comparison, never an executable plan.
 let requiredGaps:Entry[]=[];
-const stillBlank=()=>requiredGaps.filter(e=>e.keep || blank(e.value));
+const needsValue=(e:Entry)=>e.keep || blank(e.value);
+const stillBlank=()=>requiredGaps.filter(e=>needsValue(e) || (mode==='resume' && e.form==='basic'));
 let operation:{form:string;step:Operation|'institution';field?:string}|undefined;
 let lastStage:SaveStage|undefined;
 function track(form:string,step:Operation|'institution'){operation={form,step};}
@@ -196,9 +197,14 @@ function filterNote(count:number) {
 }
 function showRequired() {
   const missing=stillBlank();
-  requiredChecklist($('required-check'),$('required-count'),missing,jumpTo);
+  const basicOnly=mode==='resume' && missing.some(e=>e.form==='basic');
+  requiredChecklist($('required-check'),$('required-count'),missing,jumpTo,basicOnly);
   if(pendingCount())return;
-  $('next').textContent=missing.length?'必須欄へ':'再照合';
+  $('next').textContent=missing.some(needsValue)?'必須欄へ':'再照合';
+  if(basicOnly){
+    progress('基本情報は照合のみです。UMINで必須欄を保存し、パネルと同じ内容にして再照合してください。');
+    return;
+  }
   progress(missing.length?`未入力の必須欄が${missing.length}件あります。補ってから再照合してください。`:
     '必須欄を編集しました。再照合して差分を確認してください。');
 }
@@ -349,7 +355,7 @@ function nextPending() {
 $('next').onclick=()=> {
   if(decisionsPending){void preflight();return;}
   if(requiredGaps.length && !pendingCount()){
-    const [next]=stillBlank();
+    const next=requiredGaps.find(needsValue);
     if(next)jumpTo(next.field.name);else void preflight();
     return;
   }
@@ -483,7 +489,7 @@ async function job(action:()=>Promise<void>) {
       progress('再照合できません。修正中のUMIN画面と対象を確認してください。画面の移動や再送信は行いません。');
       focusErrors=true;
     }
-    if(!(reason instanceof InputRejected) && !controller.signal.aborted)recordStop(reason);
+    if(!(reason instanceof InputRejected))recordStop(reason);
     if (!correction && entries.length && (!(reason instanceof Stop) || ['server_busy_page','connection_lost','timeout_no_retry','wrong_phase','unidentified_input','new_attempted','start_at_menu','outside_scope','stale_page'].includes(reason.code))) {
       $<HTMLDetailsElement>('recovery').open=true;
       visit('save',false);
@@ -609,11 +615,20 @@ async function preflight() { await job(async()=>{
       if(page.phase!=='menu' || !page.identity.receipt)fail('start_at_menu');
       if(target && ('newBasic' in target || target.receipt!==page.identity.receipt || target.scientificTitle!==title.value))fail('wrong_trial_or_final');
       target={tabId:transport.tabId,receipt:page.identity.receipt,scientificTitle:title.value};
-      inspected=await inspectAll(transport,target,['basic',...selectedForms],controller.signal,progress,true,track);
-      if(inspected.management)pendingInstitutions={target,baseline:{...inspected}};
+      inspected=await inspectAll(transport,target,['basic'],controller.signal,progress,false,track);
     }
     // Existing basic information is inspected, never overwritten during resume.
     track('basic','inspect');
+    for(const field of inspected.basic.fields) {
+      if(isRequiredField(inspected.basic,'basic',field) && blank(field.value)){
+        requiredGaps.push(entries.find(e=>e.form==='basic' && e.field.name===field.name)!);
+      }
+    }
+    if(requiredGaps.length){
+      showRequired();filterNote(pendingCount());
+      focusAt($('required-check').querySelector('h3')!);
+      return;
+    }
     for(const field of inspected.basic.fields) {
       const source=entries.find(e=>e.form==='basic'&&e.field.name===field.name);
       if(!source?.resolved || !sameValue(source.value,field.value)){
@@ -623,6 +638,10 @@ async function preflight() { await job(async()=>{
     }
     reconcile('basic',inspected.basic,{},true);
     if($('stop-context').dataset.form==='basic')$('stop-context').hidden=true;
+    if(!pendingInstitutions){
+      Object.assign(inspected,await inspectAll(transport,target,selectedForms,controller.signal,progress,true,track));
+      if(inspected.management)pendingInstitutions={target,baseline:{...inspected}};
+    }
     if(inspected.management){
       for(const [name,kind] of [['sponsor_nm','sponsors'],['fund_nm','funds']] as const){
         const select=$<HTMLSelectElement>('field-'+name);
@@ -839,7 +858,7 @@ $('resume').onclick=()=>{
   transport?.disconnect();transport=undefined;
   if (mode==='new') {
     mode='resume';$<HTMLSelectElement>('mode').value=mode;
-    if(target && 'newBasic' in target)target=undefined;
+    target=resumeTarget;
     setStage();
   }
   invalidate();reviewStatus();updateButtons();

@@ -1,7 +1,7 @@
 import {isRequiredField,sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {blank,formNames,type Entry,type Field,type Page,type Patch,type Value} from './model';
 import {fieldLabel,node,valueText} from './editor';
-import {personName,reviewUnits} from './review';
+import {personName,reviewKey,reviewUnits} from './review';
 
 type Kind = '消去'|'変更'|'追加'|'維持';
 type Change = {kind:Kind;form:string;field:Field;before:Value;after:Value;eraseKey?:string};
@@ -61,9 +61,8 @@ export function renderChanges(parent:HTMLElement, changes:Change[], decide:(name
       if(kind==='消去')detail.append(node('strong','転記後は空欄になります'));
       else if(kind!=='維持')detail.append(node('span','転記後の値'),node('pre',valueText(field,after)));
       if((kind!=='維持'||eraseKey) && !field.readOnly && form!=='basic') {
-        const date=field.name.replace(/_(yyyy|mm|dd)$/,'');
-        const isDate=date!==field.name, person=personName.test(field.name);
-        const key=person?field.name[0]+'_person':date;
+        const key=reviewKey(field.name), person=personName.test(field.name);
+        const isDate=!person && key!==field.name;
         const unit=person?'この人の氏名（日英）':isDate?'この年月日':'現在の値';
         const button=eraseKey ? node('button',(isDate?'この年月日':'この項目')+'を消去する','danger') : node('button',unit+'を維持する');
         if(!actions.has(key))actions.set(key,[]);
