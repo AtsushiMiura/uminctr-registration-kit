@@ -175,18 +175,16 @@ test('confirmation checks the language even when the value is identical',()=>{
 test('an individual form action requires the expected POST destination',async()=>{
  const page=input('progress');
  const url=catalog.origin+catalog.practicePath+'ctr_up_rec_f6.cgi';
- const button={label:'確認画面へ',type:'submit',action:url,method:'get',overridden:false};
+ const button={label:'確認画面へ',rawValue:'確認画面へ',type:'submit',action:url,rawAction:'ctr_up_rec_f6.cgi',method:'get',overridden:false};
  page.buttons=[button];
  let clicks=0;
  const tab={url:async()=>url,playwright:{evaluate:async()=>page,
    getByRole:()=>assert.fail('must only search inside the verified form'),
    locator:selector=>{
      assert.match(selector,/form\[action="ctr_up_rec_f6\.cgi"\]/);
-     return {getByRole:(role,options)=>{
-       assert.equal(role,'button');
-       assert.deepEqual(options,{name:'確認画面へ',exact:true});
-       return {count:async()=>1,click:async()=>{clicks++;}};
-     }};
+     assert.match(selector,/input\[type="submit"\]\[value="確認画面へ"\]/);
+     for(const a of ['form','formaction','formmethod','formtarget'])assert.ok(selector.includes('['+a+']'));
+     return {count:async()=>1,click:async()=>{clicks++;}};
    },
    expectNavigation:async fn=>{await fn();throw Error('test navigation');}}};
  const session=createSession(tab,page.identity);
@@ -209,13 +207,13 @@ test('the menu can repeat 入力 across forms but only the requested POST is ope
  const base=catalog.origin+catalog.practicePath;
  const next=input('progress');
  const menu={phase:'menu',heading:MENU,identity:next.identity,actions:['ctr_up_rec_f1.cgi','./ctr_up_rec_f6.cgi']};
- menu.buttons=menu.actions.map(a=>({label:'入力',type:'submit',method:'post',action:new URL(a,base).href,overridden:false}));
+ menu.buttons=menu.actions.map(a=>({label:'入力',rawValue:'入力',type:'submit',method:'post',action:new URL(a,base).href,rawAction:a,overridden:false}));
  let page=menu,clicks=0;
  const tab={url:async()=>base+(page===menu?'ctr_menu_form.cgi':'ctr_up_rec_f6.cgi'),playwright:{
    evaluate:async()=>page,expectNavigation:fn=>fn(),
    locator:selector=>{
      assert.match(selector,/form\[action="\.\/ctr_up_rec_f6\.cgi"\]/);
-     return {getByRole:()=>({count:async()=>1,click:async()=>{clicks++;page=next;}})};
+     return {count:async()=>1,click:async()=>{clicks++;page=next;}};
    },
  }};
  const session=createSession(tab,next.identity);
@@ -223,6 +221,10 @@ test('the menu can repeat 入力 across forms but only the requested POST is ope
  await assert.rejects(session.openForm('progress'),/action/);
  assert.equal(clicks,0);
  menu.buttons[1].overridden=false;
+ menu.buttons[1].rawAction='/cgi-bin/ctr_test/ctr_up_rec_f6.cgi';
+ await assert.rejects(session.openForm('progress'),/action/);
+ assert.equal(clicks,0);
+ menu.buttons[1].rawAction=menu.actions[1];
  assert.equal((await session.openForm('progress')).form,'progress');
  assert.equal(clicks,1);
 });

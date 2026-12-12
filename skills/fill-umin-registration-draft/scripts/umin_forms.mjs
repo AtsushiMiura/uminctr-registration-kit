@@ -90,13 +90,16 @@ export function readDom() {
     }
   }
   const heading = clean(document.querySelector('h1')?.textContent);
-  const buttons = Array.from(document.querySelectorAll('input[type="submit"],input[type="button"],button')).map(e => ({
-    label: clean(e.tagName === 'BUTTON' ? e.textContent : e.value), name: e.name, type: e.type,
-    action: e.form?.action, method: e.form?.method,
-    overridden: !!e.form?.target || e.disabled || e.form !== e.closest('form') ||
-      !!e.closest('[hidden]') || e.checkVisibility?.({visibilityProperty:true}) === false ||
-      ['form','formaction','formmethod','formtarget'].some(a=>e.hasAttribute(a)),
-  }));
+  const buttons = Array.from(document.querySelectorAll('input[type="submit"],input[type="button"],button')).map(e => {
+    const label = clean(e.tagName === 'BUTTON' ? e.textContent : e.value);
+    return { label, name:e.name, type:e.type, rawValue:e.tagName === 'BUTTON' ? null : e.value,
+      action:e.form?.action, rawAction:e.form?.getAttribute('action'), method:e.form?.method,
+      overridden: !!e.form?.target || e.disabled || e.form !== e.closest('form') ||
+        !!e.closest('[hidden]') || e.checkVisibility?.({visibilityProperty:true}) === false ||
+        (e.hasAttribute('aria-label') && clean(e.getAttribute('aria-label')) !== label) ||
+        ['aria-labelledby','form','formaction','formmethod','formtarget'].some(a=>e.hasAttribute(a)),
+    };
+  });
   const body = document.body.innerText || document.body.textContent;
   const rows = Array.from(document.querySelectorAll('tr'));
   const identity = {};
@@ -359,17 +362,21 @@ class UminSession {
   }
   async submit(page, label, file = this.config.newBasic ? 'ctr_ins_f1.cgi' : draftAction(formId(page))) {
     const action = this.config.baseUrl + file;
-    const forms = page.actions.filter(a => [file, './'+file, action].includes(a));
+    const forms = page.actions.filter(a => [file, './'+file, action, new URL(action).pathname].includes(a));
     // The menu repeats 入力 once per form. Individual screens must have one
     // unambiguous action even when another same-name control is hidden.
     const buttons = page.buttons.filter(b => b.label === label && (page.phase !== 'menu' || b.action === action));
     const [button] = buttons;
-    if (!file || forms.length !== 1 || buttons.length !== 1 || button.action !== action ||
+    if (!file || forms.length !== 1 || buttons.length !== 1 || button.action !== action || button.rawAction !== forms[0] ||
         button.type !== 'submit' || button.method !== 'post' || button.overridden !== false) {
       throw new Error('Unexpected form action or method.');
     }
-    const form = this.tab.playwright.locator(`form[action=${JSON.stringify(forms[0])}][method="post" i]:not([target])`);
-    await this.navigate(form.getByRole('button', {name:label, exact:true}));
+    // Match the checked control's actual value/text, never a different ARIA alias.
+    const form = `form[action=${JSON.stringify(button.rawAction)}][method="post" i]:not([target])`;
+    const control = button.rawValue === null
+      ? `button:is([type="submit"],:not([type])):text-is(${JSON.stringify(label)})`
+      : `input[type="submit"][value=${JSON.stringify(button.rawValue)}]`;
+    await this.navigate(this.tab.playwright.locator(`${form} ${control}:not([form],[formaction],[formmethod],[formtarget],[disabled])`));
   }
   async confirm() {
     if (!this.expected) throw new Error('Call fill(), including an empty patch for verification, before confirming.');

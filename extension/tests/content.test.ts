@@ -4,6 +4,7 @@ import {JSDOM} from 'jsdom';
 import {build} from 'esbuild';
 import {input,escape} from './helpers';
 import {BASE,ENTRY,NEW_LINK} from '../src/policy';
+import {MENU,createSession} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 const bundled=await build({entryPoints:['src/content.ts'],bundle:true,write:false,platform:'browser',format:'iife'});
 const productionBundle=await build({entryPoints:['src/content.ts'],bundle:true,write:false,platform:'browser',format:'iife',define:{__UMIN_PRODUCTION__:'true'}});
 function html() {
@@ -25,6 +26,39 @@ async function session(body=html(),url=BASE+'ctr_up_rec_f1.cgi',code=bundled.out
  const before=send({action:'read'}).page;
  return {w,browser,send,before,target:{tabId:1,receipt:'T000000001',scientificTitle:'架空の検証試験'}};
 }
+test('a different accessible name or form owner cannot redirect a verified menu action',async t=>{
+ const url=BASE+'ctr_menu_form.cgi';
+ const body=html().split('<form')[0].replace(input().heading,MENU);
+ const s=await session(body+`
+   <form id="other" method="post" action="ctr_up_rec_f2.cgi"></form>
+   <form method="post" action="ctr_up_rec_f1.cgi">
+    <input type="submit" value="入力" aria-label="戻る">
+    <input type="submit" value="別の操作" aria-label="入力" formaction="ctr_up_rec_f2.cgi">
+    <input type="submit" value="入力" form="other">
+   </form>`,url);
+ t.after(()=>s.browser.window.close());
+ const doc=s.w.document,clicks:string[]=[];
+ let page=s.before;
+ const tab={url:async()=>page===s.before?url:page.url,playwright:{
+  evaluate:async()=>page,expectNavigation:async(fn:()=>Promise<void>)=>fn(),
+  locator:(selector:string)=>{
+   const found=doc.querySelectorAll(selector);
+   return {count:async()=>found.length,click:async()=>{clicks.push(found[0].value+' '+found[0].form.action);page=input();}};
+  },
+ }};
+ const draft=createSession(tab,s.target);
+ await assert.rejects(draft.openForm('basic'),/action/);
+ assert.deepEqual(clicks,[]);
+ doc.querySelector('input').removeAttribute('aria-label');
+ doc.querySelector('input').setAttribute('form','other');
+ Object.assign(s.before,s.send({action:'read'}).page);
+ await assert.rejects(draft.openForm('basic'),/action/);
+ assert.deepEqual(clicks,[]);
+ doc.querySelector('input').removeAttribute('form');
+ Object.assign(s.before,s.send({action:'read'}).page);
+ await draft.openForm('basic');
+ assert.deepEqual(clicks,['入力 '+BASE+'ctr_up_rec_f1.cgi']);
+});
 test('content adapter writes and re-reads correct fields without clicking save',async()=>{
  const s=await session();let clicks=0;s.w.document.addEventListener('click',()=>clicks++);
  const result=s.send({action:'fill',before:s.before,target:s.target,form:'basic',patch:{titlej:'架空の入力',region:['01']}});
