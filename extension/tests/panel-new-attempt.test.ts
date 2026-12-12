@@ -8,6 +8,7 @@ import {Transport} from '../src/transport';
 import {confirmed,docx,dom,input,menu,p} from './helpers';
 
 const cases={
+ access:'a successful inspection of the new form clears only the resolved tab access warning',
  manual:'a rejected new title can be corrected manually and resumed on the matching draft',
  unknown:'an unidentified new rejection stays locked until the manually saved basic information is verified',
  uncertain:'switching to resume after an uncertain new save preserves the warning and prevents duplicate creation',
@@ -28,8 +29,9 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
  },chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:1}]}}});
  let page:Page={...input(),identity:{},url:BASE+'ctr_ins_f1.cgi'};
  const calls:string[]=[];
+ let readable=scenario!=='access';
  Object.assign(Transport.prototype,{
-   read:async()=>structuredClone(page),
+   read:async()=>{if(!readable)throw new Stop('tab_access_required');return structuredClone(page);},
    request:async(action:string,{patch}:{patch:Patch})=>{
      calls.push(action);
      for(const field of page.fields)if(Object.hasOwn(patch,field.name))field.value=patch[field.name];
@@ -64,6 +66,19 @@ for(const [scenario,name] of Object.entries(cases))test(name,async t=>{
  Object.defineProperty(get('file'),'files',{value:[{name:'test.docx',size:bytes.byteLength,arrayBuffer:async()=>bytes}]});
  get('file').dispatchEvent(new w.Event('change'));await settle();
  get('preflight').click();await settle();
+ if(scenario==='access'){
+   assert.equal(get('stop-context').hidden,false);
+   assert.match(get('status').textContent!,/拡張アイコン.*再照合/);
+   assert.equal(doc.querySelector('#review input'),null);
+   assert.ok(get('run').disabled);
+   readable=true;
+   get('preflight').click();await settle();
+   assert.ok(get('stop-context').hidden);
+   assert.equal(get('mode').value,'new');
+   assert.ok(doc.querySelector('#review input'));
+   assert.deepEqual(calls,[]);
+   return;
+ }
  doc.querySelector<HTMLInputElement>('#review input[type=checkbox]')!.click();
  get('run').click();await settle();
  if(scenario==='unknown'){

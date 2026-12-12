@@ -10,7 +10,7 @@ export class Transport {
   async connect() {
     if (this.port) return;
     const tab = await chrome.tabs.get(this.tabId);
-    if (!tab.url) throw new Stop('permission_required');
+    if (!tab.url) throw new Stop('tab_access_required');
     assertUrl(tab.url);
     await chrome.scripting.executeScript({target:{tabId:this.tabId}, files:['content.js'], world:'ISOLATED'});
     const port = chrome.tabs.connect(this.tabId, {name:'umin-ctr-v1', frameId:0}); this.port = port;

@@ -28,6 +28,7 @@ const messages: Record<string,string> = {
  new_attempted:'新規作成を一度実行しています。自動で作り直しません。入力中の臨床試験一覧で保存状態を確認し、保存済みなら開始位置で「途中再開（基本情報入力済み）」を選んでください。',
  basic_mismatch:'入力済みの基本情報と原稿が一致しません。対象試験と原稿を確認してください。',
  permission_required:'UMINへのアクセス許可が必要です。対象のUMINタブを開き、もう一度「事前照合」を押してChromeの確認画面で許可してください。原稿と確認済みの入力は保持しています。',
+ tab_access_required:'照合先のタブを読み取れません。対象のUMINタブでツールバーの拡張アイコンをもう一度押し、パネルを閉じずに再照合してください。',
  wrong_trial_or_final:'対象試験が一致しないか、操作対象外の画面です。操作を停止しました。',
  start_at_menu:'UMINのフォーム選択画面から開始してください。',verification_failed:'入力制約・画面構造・値の照合に失敗しました。再送せず、画面の状態を確認してください。',
  stale_page:'事前照合後に画面が変わりました。もう一度事前照合してください。',wrong_phase:'想定した画面へ進みませんでした。画面上のエラーと保存状態を確認してください。',
@@ -600,6 +601,11 @@ async function preflight() { await job(async()=>{
     baseline=inspected;
   }
   controller.signal.throwIfAborted();
+  // A fresh inspection supersedes an earlier access/open failure for this
+  // form only. Reading an input screen cannot settle an uncertain save.
+  const stop=$('stop-context');
+  if((stop.dataset.step==='inspect' || stop.dataset.step==='open') &&
+      (!stop.dataset.form || baseline[stop.dataset.form]))stop.hidden=true;
   const review=$('review'), heading=node('h3',correction?'修正後の保存内容を確認':'一括入力前の確認');
   heading.tabIndex=-1;
   review.replaceChildren(heading,node('p',`${ENVIRONMENT_LABEL} ／ ${target.receipt || '新規作成（保存後に受付番号発行）'}`,'hint'),node('strong',target.scientificTitle));
