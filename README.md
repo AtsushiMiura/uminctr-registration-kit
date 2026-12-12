@@ -22,6 +22,17 @@ $fill-umin-registration-draft
 
 本番用ZIPを受け取った方は、[インストールから入力開始までの手順](extension/README.md#zipから使い始める)をご覧ください。CodexやNode.jsのインストールは不要です。
 
+### 配布用ZIPの作成
+
+[開発環境を準備](extension/README.md#開発者向けのビルド手順)し、リポジトリ直下で `npm --prefix extension run package` を実行します。毎回、次の2ファイルを同じ名前で上書きします。
+
+| 用途 | 出力先 |
+| --- | --- |
+| 練習用 | `dist/umin-ctr-practice.zip` |
+| 本番の登録前下書き用 | `dist/umin-ctr-production-draft.zip` |
+
+Chromeに直接読み込むフォルダーは `extension/dist/` と `extension/dist-production/` です。作業用の資料は `work/`、検証結果は `outputs/` で管理します。これらのディレクトリと配布用の `dist/` はGitの追跡対象外です。
+
 ## 免責事項
 
 本ツールはUMIN-CTRへの転記を補助するものであり、入力内容の正確性・完全性、動作の継続、特定の目的への適合性を保証しません。原稿、転記結果、保存状態を利用者の責任で確認し、最終確認・正式登録の判断と操作を行ってください。

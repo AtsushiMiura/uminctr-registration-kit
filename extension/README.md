@@ -59,7 +59,15 @@ npm --prefix extension run check
 
 出力は練習用 `extension/dist/` と本番の登録前下書き用 `extension/dist-production/` です。Chromeの `chrome://extensions` でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」から使用する方のフォルダーを指定します。名前とパネル上部に環境を表示します。本番用は「UMIN-CTR 転記補助（本番・登録前）」です。環境を誤らないよう使用する方だけを有効にしてください。業務端末では管理方針に従ってください。この導入方法は一括配布の仕組みとは別です。
 
-`npm --prefix extension run package` は両環境をビルドし、毎回 `outputs/packages/` の新しいディレクトリにZIPを2本作ります。版は `package.json` から取得します。環境名、権限、内容を検査し、マニフェスト、パネルのHTMLとCSS、JS 4本、ライセンス2本の計9ファイルに限定します。出力先に予定外のファイルがあると停止します。内容を確認して別の場所に移してから再実行してください。
+配布用ZIPを作る場合は、リポジトリ直下で次のコマンドを実行します。
+
+```sh
+npm --prefix extension run package
+```
+
+両環境のビルドと検査が成功すると、リポジトリ直下の `dist/umin-ctr-practice.zip`（練習用）と `dist/umin-ctr-production-draft.zip`（本番用）を上書きします。ZIPのファイル名は固定で、マニフェストとパネルの版は `extension/package.json` から取得します。`build` や `check` だけではZIPを更新しません。GitHub Releasesの公開済みファイルも変更しません。
+
+環境名、権限、内容を検査し、各ZIPはマニフェスト、パネルのHTMLとCSS、JS 4本、ライセンス2本の計9ファイルに限定します。Chrome読込用のフォルダーに予定外のファイルがあると停止します。内容を確認して別の場所に移してから再実行してください。
 
 配布物にはビルド済みコード・UI・本ツールと第三者のライセンスを含めます。原稿・画面画像・受付番号・入力値は含めません。`templates/`のDOCXも配布物には含めず、公開対象のWordは既存の未記入DOCだけです。
 
