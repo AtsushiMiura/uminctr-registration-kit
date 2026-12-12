@@ -19,7 +19,7 @@ export function errorItem(record:UminError, entries:Entry[], onEdit:()=>void, on
   const field=entries.find(e=>e.form===form && e.field.name===issue.name)!.field;
   const date=!!field.datePart;
   const label=date || issue.sectionGroup
-    ? [...new Set([field.section,field.heading].map(s=>s.split('/')[0]).filter(Boolean))].join(' ＞ ')
+    ? [...new Set([field.section,field.heading,issue.language??''].map(s=>s.split('/')[0]).filter(Boolean))].join(' ＞ ')
     : fieldLabel(field).replaceAll(' ・ ',' ＞ ');
   const item=node('section','','umin-error');
   const status=state==='reviewed'?'修正内容を照合済み・保存待ち':state==='unknown'?'保存結果不明':'修正・再照合が必要';

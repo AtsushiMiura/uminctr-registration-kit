@@ -8,7 +8,7 @@ export interface Field {
   options?: string[][]; datePart?: string; maxLength?: number | null; value: Value;
 }
 export interface Page {
-  inputErrors?: {name:string;sectionGroup?:boolean;code:'past_disclosure_date'|'invalid_input'|'missing_input'|'missing_selection'|'invalid_value'}[];
+  inputErrors?: {name:string;sectionGroup?:boolean;language?:string;code:'past_disclosure_date'|'invalid_input'|'missing_input'|'missing_selection'|'invalid_value'}[];
   heading: string; identity: {receipt?: string; scientificTitle?: string}; phase: string;
   fields: Field[]; groups: any[]; buttons: {label: string; name: string; type: string}[];
   actions: string[]; url: string; documentId: string;

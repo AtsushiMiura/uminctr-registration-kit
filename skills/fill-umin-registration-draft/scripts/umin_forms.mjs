@@ -16,6 +16,9 @@ export const sameValue = (a, b) => same(canonical(a), canonical(b));
 export function readDom() {
   const clean = value => (value || '').replace(/\s+/g, ' ').trim();
   const selector = 'textarea,input:not([type="hidden"]):not([type="submit"]):not([type="button"]),select';
+  const visibleNotice = e => e?.matches('font[color="#ff0000" i],font[color="red" i]') &&
+    !e.closest('[hidden]') && e.checkVisibility?.({visibilityProperty:true}) !== false;
+  const empty = f => Array.isArray(f.value) ? !f.value.length : !clean(f.value);
   const fields = [], groups = [], inputErrors = [];
   let section = '';
   for (const h of document.querySelectorAll('h2,h3')) {
@@ -45,13 +48,31 @@ export function readDom() {
         options: kind === 'select' ? Array.from(e.options).map(o => [o.value, clean(o.textContent)]) : ['checkbox', 'radio'].includes(kind) ? peers.map(o => [o.value, clean(Array.from(o.labels || []).map(l => l.textContent).join(' '))]) : undefined,
       });
     }
-    // UMIN places the rejection between the field heading and the controls.
-    // Match only known messages here, never free text, values or red instructions.
+    if (!seen.size) continue;
+    const local = fields.slice(-seen.size);
+    // Required-field errors precede the controls in the affected language's
+    // paragraph. Match the heading too, never arbitrary red text or input data.
+    const required = '必須項目ですが、データが入力されていません。(' + group.heading.split('/')[0].trim() + ')';
+    const start = inputErrors.length;
+    for (const [index, p] of paragraphs.entries()) {
+      const first = p.querySelector(selector);
+      if (!first) continue;
+      const hasError = Array.from(p.children).some(e => visibleNotice(e) &&
+        (e.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) && clean(e.textContent) === required);
+      if (!hasError) continue;
+      const missing = local.filter(f => f.paragraph === index && empty(f));
+      if (missing.length) inputErrors.push({name:missing[0].name,code:'missing_input',
+        ...(missing.length > 1 ? {sectionGroup:true,language:missing[0].language} : {})});
+    }
+    // A notice directly after the heading applies to the group as a whole.
     const notice = h.nextElementSibling;
-    if (!seen.size || !notice?.matches('font[color="#ff0000" i],font[color="red" i]') ||
-        notice.closest('[hidden]') || notice.checkVisibility?.({visibilityProperty:true}) === false) continue;
+    if (inputErrors.length !== start || !visibleNotice(notice)) continue;
     const [name] = seen;
-    const message = clean(notice.textContent);
+    let message = clean(notice.textContent);
+    if (message === required) {
+      if (!local.some(empty)) continue;
+      message = '入力されていません。';
+    }
     if (message === '過去の日付が入力されています。' && name === 'discldt_yyyy' &&
         seen.has('discldt_mm') && seen.has('discldt_dd')) {
       inputErrors.push({name, code:'past_disclosure_date'});
@@ -59,7 +80,7 @@ export function readDom() {
       // One heading can cover both languages. Point at a specific field only
       // when the notice and the current values identify it unambiguously.
       const missing = ['入力されていません。','選択されていません。'].includes(message)
-        ? fields.slice(-seen.size).filter(f => Array.isArray(f.value) ? !f.value.length : !clean(f.value)) : [];
+        ? local.filter(empty) : [];
       const code = message === '入力されていません。' ? 'missing_input' :
         message === '選択されていません。' ? 'missing_selection' :
         message === '入力された値が不正です。' ? 'invalid_value' : 'invalid_input';
