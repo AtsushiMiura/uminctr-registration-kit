@@ -11,6 +11,7 @@ import {BASE,ENVIRONMENT_LABEL,PRODUCTION,assertTarget,assertInput} from './poli
 import {selectOtherInstitution,type InstitutionKind} from './institution';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const messages: Record<string,string> = {
+ management_pending:'管理情報の未保存の選択が破棄されます。内容を確認して「フォームの選択」で戻り、もう一度事前照合してください。',
  no_forms:'入力対象のフォームを選んでください。',file_size:'ファイルサイズが上限を超えています（圧縮前10MB・展開後40MB）。',not_docx:'DOCXを読み込んでください。Wordで「名前を付けて保存」→「Word文書（.docx）」を選びます。',
  zip_unsupported:'このDOCXの圧縮形式には対応していません。',active_content:'マクロ・埋め込みファイル・外部エンティティを含む文書には対応していません。',
  docx_parse_failed:'原稿を解析できません。Wordで保存し直し、対応テンプレートか確認してください。',
@@ -86,15 +87,25 @@ function errorText(error: unknown) {return error instanceof DOMException && erro
 function invalidate() {baseline = {}; patches = {}; $('review').replaceChildren(); $('run').setAttribute('disabled','');}
 function updateButtons() {$<HTMLButtonElement>('preflight').disabled = busy || !entries.length; $<HTMLButtonElement>('file').disabled = busy; $<HTMLButtonElement>('stop').disabled = !busy; $('editor').toggleAttribute('inert',busy); $('form-scope').toggleAttribute('inert',busy); $<HTMLSelectElement>('mode').disabled=busy;}
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {const n = document.createElement(tag); n.textContent = text; n.className = className; return n;}
+function pendingCount() {
+  return reviewCount(entries.filter(e=>e.form==='basic'||selectedForms.includes(e.form)));
+}
+function reviewStatus() {
+  const count=pendingCount();
+  progress(!selectedForms.length ? messages.no_forms : count ? `要確認 ${count}件を確定してください。` : '要確認 0件。事前照合へ進めます。');
+}
 function render() {
+  reviewStatus();
   const editor = $('editor'); editor.replaceChildren();
   for (const form of mode==='resume'?['basic',...selectedForms]:selectedForms) {
     const group = node('details'); group.open = form === 'basic';
     const relevant = entries.filter(e => e.form === form);
-    const summary = node('summary', `${names[form]}${mode==='resume'&&form==='basic'?'（照合のみ）':''}（要確認 ${reviewCount(relevant)}件）`); group.append(summary);
+    const heading = () => `${names[form]}${mode==='resume'&&form==='basic'?'（照合のみ）':''}（要確認 ${reviewCount(relevant)}件）`;
+    const summary = node('summary', heading()); group.append(summary);
+    const update = () => {invalidate(); summary.textContent=heading(); reviewStatus();};
     for (const prefix of ['i','w']) {
       const person=relevant.filter(e=>new RegExp(`^${prefix}_(?:fname|mname|name)j?$`).test(e.field.name));
-      if(person.length===6)group.append(renderPerson(person,prefix,()=>{invalidate();summary.textContent=`${names[form]}（要確認 ${reviewCount(relevant)}件）`;}));
+      if(person.length===6)group.append(renderPerson(person,prefix,update));
     }
     for (const e of relevant) {
       if(/^[iw]_(?:fname|mname|name)j?$/.test(e.field.name))continue;
@@ -104,7 +115,7 @@ function render() {
       if (e.issue && !Object.hasOwn(institutionModes,e.field.name)) box.append(node('p',e.issue,'issue'));
       const source = node('details'); source.append(node('summary','原稿の該当箇所'),node('pre',e.source || '（空欄）')); box.append(source);
       const controlId = `field-${e.field.name}`;
-      const changed = () => {e.resolved = true; invalidate(); summary.textContent = `${names[form]}（要確認 ${reviewCount(relevant)}件）`;};
+      const changed = () => {e.resolved = true; update();};
       if(Object.hasOwn(institutionModes,e.field.name)){
         const select=node('select');select.id=controlId;select.setAttribute('aria-label',`${e.field.section.split('/')[0]}：機関の選び方`);
         for(const [value,label] of [['other','その他を自動選択（原稿の機関名を転記）'],['manual','UMIN画面で選択・現在の機関を維持']]){const o=node('option',label);o.value=value;select.append(o);}
@@ -126,11 +137,19 @@ function render() {
         input.oninput=()=>{e.value=input.value; changed();}; box.append(input);
       }
       const keepLabel=node('label'); const keep=node('input'); keep.type='checkbox'; keep.checked=e.keep;
-      keep.onchange=()=>{e.keep=keep.checked; (box.querySelector('#'+controlId) as HTMLInputElement | HTMLSelectElement).disabled=keep.checked || e.field.readOnly; changed();};
+      const control=box.querySelector<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('#'+controlId)!;
+      control.disabled=e.keep || e.field.readOnly;
+      keep.onchange=()=>{
+        e.keep=keep.checked;
+        control.disabled=e.keep || e.field.readOnly;
+        const confirm=box.querySelector('button');
+        if(confirm)confirm.disabled=e.keep || e.resolved;
+        update();
+      };
       if (e.field.readOnly) keep.disabled=true;
-      keepLabel.append(keep,document.createTextNode('現在のUMINの値を維持する')); if(!(mode==='resume'&&form==='basic'))box.append(keepLabel);
+      keepLabel.append(keep,document.createTextNode('現在のUMINの値を維持する')); if(form!=='basic')box.append(keepLabel);
       if (!e.resolved) {
-        const confirm=node('button','この内容で確定'); confirm.type='button';
+        const confirm=node('button','この内容で確定'); confirm.type='button'; confirm.disabled=e.keep;
         confirm.onclick=()=>{if (e.field.options && !Array.isArray(e.value) && e.value === '' && !e.keep) return; changed(); confirm.disabled=true; confirm.textContent='確定済み';}; box.append(confirm);
       }
       group.append(box);
@@ -142,6 +161,7 @@ async function parseFile(file: File): Promise<Converted> {
   if (!/\.docx$/i.test(file.name)) fail('not_docx');
   if (file.size > MAX_FILE) fail('file_size');
   const bytes=await file.arrayBuffer();
+  controller.signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
     const worker = new Worker('parse-worker.js'); parseWorker=worker;
     const timer=setTimeout(()=>finish(new Stop('docx_parse_failed')),15000);
@@ -154,7 +174,7 @@ async function parseFile(file: File): Promise<Converted> {
 }
 async function job(action:()=>Promise<void>) {
   if (busy) return; busy=true; controller=new AbortController(); updateButtons();
-  try {await action();} catch(error) {invalidate(); progress(errorText(error));}
+  try {await action();} catch(error) {invalidate(); progress(errorText(controller.signal.aborted?controller.signal.reason:error));}
   finally {busy=false; updateButtons();}
 }
 $<HTMLInputElement>('file').onchange=()=>void job(async()=>{
@@ -162,22 +182,29 @@ $<HTMLInputElement>('file').onchange=()=>void job(async()=>{
   const file=$<HTMLInputElement>('file').files?.[0]; if(!file)return;
   progress('原稿を端末内で解析しています…');
   try {entries=parseConverted(await parseFile(file)); suggestNames(entries);for(const e of entries)if(Object.hasOwn(institutionModes,e.field.name)){institutionModes[e.field.name]='other';e.resolved=true;}} finally {$<HTMLInputElement>('file').value='';}
-  render(); progress(`読み込みました。要確認 ${reviewCount(entries)}件を確定してください。`);
+  render();
 });
 async function preflight() { await job(async()=>{
   invalidate();
   if(!selectedForms.length)fail('no_forms');
-  if(entries.some(e=>(e.form==='basic'||selectedForms.includes(e.form))&&!e.resolved))fail('unresolved');
+  if(pendingCount())fail('unresolved');
   const title=entries.find(e=>e.field.name==='titlesj');
   if(!title || title.keep || typeof title.value!=='string' || !title.value.trim())fail('missing_title');
+  if(mode==='new' && newAttempted)fail('new_attempted');
+  // Keep the permission request in the click gesture, after all local checks.
+  let allowed=false;
+  try {allowed=await chrome.permissions.request({origins:['https://center6.umin.ac.jp/*']});}
+  catch {fail('permission_required');}
+  controller.signal.throwIfAborted();
+  if(!allowed)fail('permission_required');
   // Bind once to the tab selected by the user; later tab switches never change the destination.
   if(!transport) {
     const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
-    if(tab.id===undefined)fail('outside_scope');
+    controller.signal.throwIfAborted();
+    if(tab?.id===undefined)fail('outside_scope');
     transport=new Transport(tab.id);
   }
   if (mode==='new') {
-    if(newAttempted)fail('new_attempted');
     target={newBasic:true,tabId:transport.tabId,scientificTitle:title.value};
     baseline={basic:await inspectNew(transport,target,controller.signal)};
   } else {
@@ -192,14 +219,17 @@ async function preflight() { await job(async()=>{
       if(target.scientificTitle!==title.value)fail('wrong_trial_or_final');
       assertTarget(page,target);assertInput(page,'management');
       if(page.documentId!==pendingInstitutions.baseline.management.documentId)fail('stale_page');
-      inspected={...pendingInstitutions.baseline,management:page};
-      if(selectedForms.some(id=>!inspected[id]))fail('preflight_required');
+      const original=pendingInstitutions.baseline;
+      if(!selectedForms.includes('management') || selectedForms.some(id=>!original[id]))fail('management_pending');
+      if(original.management.fields.some(f=>!f.readOnly &&
+        !equal(f.value,page.fields.find(current=>current.name===f.name)?.value)))fail('stale_page');
+      inspected={...original,management:page};
     } else {
       if(page.phase!=='menu' || !page.identity.receipt)fail('start_at_menu');
       if(target && ('newBasic' in target || target.receipt!==page.identity.receipt || target.scientificTitle!==title.value))fail('wrong_trial_or_final');
       target={tabId:transport.tabId,receipt:page.identity.receipt,scientificTitle:title.value};
       inspected=await inspectAll(transport,target,['basic',...selectedForms],controller.signal,progress,true);
-      if(inspected.management)pendingInstitutions={target,baseline:inspected};
+      if(inspected.management)pendingInstitutions={target,baseline:{...inspected}};
     }
     // Existing basic information is inspected, never overwritten during resume.
     for(const field of inspected.basic.fields) {
@@ -211,11 +241,11 @@ async function preflight() { await job(async()=>{
         if(institutionModes[name]!=='other')continue;
         progress('管理情報等：機関の「その他」を選択・照合中');
         inspected.management=await selectOtherInstitution(transport,target,inspected.management,kind as InstitutionKind,controller.signal);
-        pendingInstitutions={target,baseline:inspected};
       }
     }
     baseline=inspected;
   }
+  controller.signal.throwIfAborted();
   const review=$('review'); review.replaceChildren(node('h2','一括入力前の確認'),node('p',`環境：${ENVIRONMENT_LABEL} ／ 対象：${target.receipt || '新規作成（受付番号は保存後に発行）'} / ${target.scientificTitle}`));
   let errors=0, changes=0;
   for (const form of selectedForms) {
@@ -228,12 +258,14 @@ async function preflight() { await job(async()=>{
     for(const field of baseline[form].fields) {
       const desired=Object.hasOwn(patch,field.name)?patch[field.name]:field.value;
       if(field.readOnly&&!String(field.value).trim()){errors++;review.append(node('p',`${names[form]} / ${field.heading}：開いているUMIN管理情報画面で機関を選び、画面を移動せず「事前照合」をもう一度押してください。`,'issue'));}
-      if(!Object.hasOwn(patch,field.name)) {
+      const original=field.readOnly ? pendingInstitutions?.baseline.management.fields.find(f=>f.name===field.name) : undefined;
+      const previous=original?.value ?? field.value;
+      if(!Object.hasOwn(patch,field.name) && equal(previous,desired)) {
         const kept=node('details'); kept.append(node('summary',`${names[form]} / ${field.heading} ${field.language}（現在値を維持）`),node('pre',String(field.value)));review.append(kept);
       }
-      if(equal(desired,field.value))continue;
+      if(equal(desired,previous))continue;
       changes++;
-      const d=node('details'); d.append(node('summary',`${names[form]} / ${field.heading} ${field.language}`),node('pre',`現在：${JSON.stringify(field.value)}\n転記後：${JSON.stringify(desired)}`));review.append(d);
+      const d=node('details'); d.append(node('summary',`${names[form]} / ${field.heading} ${field.language}`),node('pre',`現在：${JSON.stringify(previous)}\n転記後：${JSON.stringify(desired)}`));review.append(d);
     }
   }
   if(errors){progress(`${errors}件の問題があります。原稿・入力値・UMINの機関選択を確認してください。`);return;}
@@ -242,17 +274,11 @@ async function preflight() { await job(async()=>{
   approved.onchange=()=>{$<HTMLButtonElement>('run').disabled=!approved.checked;};
   progress('事前照合が完了しました。差分を確認して実行してください。');
 });}
-$('preflight').onclick=async()=>{
-  if(busy)return;
-  // A side-panel button does not itself grant activeTab. Request the declared
-  // UMIN origin for either entry mode, directly within this user gesture.
-  try {if(!await chrome.permissions.request({origins:['https://center6.umin.ac.jp/*']})){invalidate();progress(messages.permission_required);return;}}
-  catch {invalidate();progress(messages.permission_required);return;}
-  await preflight();
-};
+$('preflight').onclick=preflight;
 $('run').onclick=()=>void job(async()=>{
   if(!transport||!target||!Object.keys(baseline).length)fail('preflight_required');
   $('run').setAttribute('disabled','');
+  const savedManagement=pendingInstitutions?.baseline.management;
   const before=baseline, patch=patches; baseline={};patches={};pendingInstitutions=undefined;$('review').replaceChildren();
   if(mode==='new') {
     if(newAttempted || !('newBasic' in target))fail('new_attempted');
@@ -263,7 +289,7 @@ $('run').onclick=()=>void job(async()=>{
     progress(`基本情報を保存しました（${target.receipt}）。同じ原稿の目的以降を確認し、事前照合してください。`);
   } else {
     if('newBasic' in target)fail('preflight_required');
-    await runAll(transport,target,before,patch,controller.signal,progress);
+    await runAll(transport,target,before,patch,controller.signal,progress,savedManagement);
   }
 });
 $('stop').onclick=()=>{controller.abort();parseWorker?.terminate();transport?.disconnect();};

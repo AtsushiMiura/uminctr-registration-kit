@@ -21,8 +21,10 @@ export class Transport {
       if (message.ok) job.resolve(message); else job.reject(new Stop(message.code || 'operation_failed'));
     });
   }
-  async request(action: string, data: object = {}): Promise<any> {
+  async request(action: string, data: object = {}, signal?: AbortSignal): Promise<any> {
+    signal?.throwIfAborted();
     await this.connect();
+    signal?.throwIfAborted();
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {this.pending.delete(id); reject(new Stop('timeout_no_retry'));}, 15000);
@@ -33,15 +35,18 @@ export class Transport {
   async read(): Promise<Page> {return (await this.request('read')).page;}
   async navigate(action: string, data: {before: Page} & Record<string, unknown>, signal: AbortSignal): Promise<Page> {
     signal.throwIfAborted();
-    await this.request(action, data); // A mutation is never retried, even on a timeout/disconnect.
+    await this.request(action, data, signal); // A mutation is never retried, even on a timeout/disconnect.
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       signal.throwIfAborted();
       await new Promise(resolve => setTimeout(resolve, 200));
+      signal.throwIfAborted();
       try {
         const page = await this.read();
+        signal.throwIfAborted();
         if (page.documentId !== data.before.documentId) return page;
       } catch (error) {
+        signal.throwIfAborted();
         if (error instanceof Stop && error.code === 'server_busy_page') throw error;
         if (error instanceof Stop && error.code === 'outside_scope') {
           // The observed entry link redirects via upload.umin.ac.jp; never inject there.
