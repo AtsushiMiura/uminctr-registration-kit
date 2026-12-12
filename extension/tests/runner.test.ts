@@ -111,3 +111,69 @@ test('only unsaved picker changes require confirmation and one save',async()=>{
   assert.deepEqual(port.log,changed?['confirm','save','menu']:['menu']);
  }
 });
+
+function rejectedPurpose() {
+ const page=input('purpose');
+ page.documentId='returned-input';
+ page.inputErrors=[{name:'diseasej',code:'invalid_input'}];
+ page.fields.find(f=>f.name==='diseasej')!.value='架空の修正';
+ return page;
+}
+
+test('resume only the reviewed rejection and confirm even when the correction is already on screen',async()=>{
+ for(const alreadyCorrected of [false,true]){
+  const port=new Fake();port.page=rejectedPurpose();
+  const value=alreadyCorrected?'架空の修正':'別の架空の修正';
+  await runAll(port,target,{purpose:await port.read()},{purpose:{diseasej:value}},signal(),()=>{},input('purpose'));
+  assert.deepEqual(port.log,alreadyCorrected?['confirm','save','menu']:['fill','confirm','save','menu']);
+  assert.equal(port.saved.purpose.fields.find(f=>f.name==='diseasej')!.value,value);
+ }
+});
+
+test('a different document, trial, form, error or missing saved snapshot cannot be resumed',async()=>{
+ for(const kind of ['document','other trial','other form','cleared','unmarked','no snapshot','extra form']){
+  const port=new Fake();port.page=rejectedPurpose();
+  if(kind==='unmarked')delete port.page.inputErrors;
+  const baseline={purpose:await port.read(),design:input('design')};
+  const patches:Record<string,Patch>={purpose:{diseasej:'架空の修正'}};
+  const saved=input(kind==='other form'?'management':'purpose');
+  if(kind==='document')port.page.documentId='different';
+  if(kind==='other trial')saved.identity.receipt='T000000002';
+  if(kind==='cleared')delete port.page.inputErrors;
+  if(kind==='extra form')patches.design={};
+  await assert.rejects(runAll(port,target,baseline,patches,signal(),()=>{},kind==='no snapshot'?undefined:saved),
+    /stale_page|start_at_menu|wrong_trial_or_final|verification_failed/,kind);
+  assert.deepEqual(port.log,[],kind);
+ }
+});
+
+test('an unchanged response must agree with the saved values, not the rejected input page',async()=>{
+ for(const restore of [false,true]){
+  const port=new Fake();port.page=rejectedPurpose();
+  const navigate=port.navigate.bind(port);
+  port.navigate=async(action,data,s)=>{
+   if(action==='back'){port.log.push(action);return port.read();}
+   if(action==='confirm'){port.log.push(action);return confirmed(data.expected,'unchanged');}
+   return navigate(action,data,s);
+  };
+  const run=runAll(port,target,{purpose:await port.read()},{purpose:{diseasej:restore?'':'架空の修正'}},signal(),()=>{},input('purpose'));
+  if(restore){
+   await run;
+   assert.deepEqual(port.log,['fill','confirm','back','menu']);
+  }else{
+   await assert.rejects(run,/verification_failed/);
+   assert.deepEqual(port.log,['confirm']);
+  }
+ }
+});
+
+test('a rejection-like page after a save is never offered for correction or resubmitted',async()=>{
+ const port=new Fake();port.page=rejectedPurpose();
+ const navigate=port.navigate.bind(port);
+ port.navigate=async(action,data,s)=>{
+  if(action==='save'){port.log.push(action);return rejectedPurpose();}
+  return navigate(action,data,s);
+ };
+ await assert.rejects(runAll(port,target,{purpose:await port.read()},{purpose:{}},signal(),()=>{},input('purpose')),/wrong_phase/);
+ assert.deepEqual(port.log,['confirm','save']);
+});

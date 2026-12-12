@@ -1,5 +1,5 @@
 import {catalog, validDraftReceipt, assertIdentity, schemaIssues, formId, confirmationIssues, valueDifferences, planPatch} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
-import {fail, type Page, type OperationTarget, type Patch} from './model';
+import {equal, fail, type Page, type OperationTarget, type Patch} from './model';
 // The production draft forms were compared read-only against all 210 fields.
 // Each build admits one environment only; registered updates remain excluded.
 declare const __UMIN_PRODUCTION__: boolean;
@@ -34,7 +34,7 @@ export function assertTarget(page: Page, target: OperationTarget) {
 export function clean(issues: unknown[]) {if (issues.length) fail('verification_failed');}
 export function assertInput(page: Page, form: string) {clean(schemaIssues(page, form));}
 export function assertUnchanged(before: Page, now: Page) {
-  if (before.documentId !== now.documentId || before.url !== now.url || before.phase !== now.phase) fail('stale_page');
+  if (before.documentId !== now.documentId || before.url !== now.url || before.phase !== now.phase || !equal(before.inputErrors,now.inputErrors)) fail('stale_page');
   clean(valueDifferences(before, now));
 }
 export function assertPatch(page: Page, form: string, patch: Patch) {clean(planPatch(page, form, patch).issues);}

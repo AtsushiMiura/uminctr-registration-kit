@@ -39,35 +39,51 @@ export function validatePlans(baselines: Baselines, patches: Record<string, Patc
     clean(planPatch(baselines[form], form, patch).issues);
   }
 }
-export async function runAll(port: BrowserPort, target: Target, baseline: Baselines, patches: Record<string, Patch>, signal: AbortSignal, progress: (text: string) => void, savedManagement?: Page, onStage?: OnStage) {
+// A rejected input page is a different document from the last saved version.
+// Bind execution to the reviewed document, but compare changes against the saved version.
+function checkedOpenForm(page:Page, target:Target, baseline:Baselines, patches:Record<string,Patch>, saved?:Page) {
+  if (page.phase==='menu') {
+    if(saved)fail('stale_page');
+    return;
+  }
+  const form=page.phase==='input' && formId(page);
+  if(!form || !patches[form])fail('start_at_menu');
+  const reviewed=baseline[form];
+  assertTarget(reviewed,target); assertInput(reviewed,form); assertUnchanged(reviewed,page);
+  if(saved){assertTarget(saved,target);assertInput(saved,form);}
+  if(page.inputErrors?.length) {
+    if(!saved || Object.keys(patches).length!==1)fail('stale_page');
+  } else {
+    if(form!=='management')fail('start_at_menu');
+    if(saved && saved.documentId!==page.documentId)fail('stale_page');
+  }
+  return form;
+}
+export async function runAll(port: BrowserPort, target: Target, baseline: Baselines, patches: Record<string, Patch>, signal: AbortSignal, progress: (text: string) => void, savedOpenForm?: Page, onStage?: OnStage) {
   validatePlans(baseline, patches);
   let page = await port.read(); assertTarget(page, target);
-  const currentManagement=page.phase==='input' && formId(page)==='management' && !!patches.management;
-  if (page.phase !== 'menu' && !currentManagement) fail('start_at_menu');
-  if(savedManagement && !currentManagement)fail('stale_page');
-  if(currentManagement)assertUnchanged(baseline.management,page);
-  const ordered=Object.entries(patches).sort(([a],[b])=>currentManagement?(a==='management'?-1:b==='management'?1:0):0);
-  for (const [index,[form, patch]] of ordered.entries()) {
+  const openForm=checkedOpenForm(page,target,baseline,patches,savedOpenForm);
+  const ordered=Object.entries(patches).sort(([a],[b])=>a===openForm?-1:b===openForm?1:0);
+  for (const [form, patch] of ordered) {
     signal.throwIfAborted(); onStage?.(form,'editing'); progress(`${formNames[form]}：転記中`);
-    if(!(currentManagement && index===0))page = await port.navigate('open', {before:page, target, form}, signal);
+    if(form!==openForm)page = await port.navigate('open', {before:page, target, form}, signal);
     assertTarget(page, target); assertInput(page, form);
     clean(valueDifferences(baseline[form], page)); // A changed baseline needs a new review.
     const plan = planPatch(page, form, patch); clean(plan.issues);
-    const institutionChanged = form === 'management' && savedManagement &&
-      valueDifferences(savedManagement, page).some((d:{name:string}) => ['sponsor_nm','fund_nm'].includes(d.name));
-    if (!plan.changes.length && !institutionChanged) {
+    const saved = form === openForm && savedOpenForm ? savedOpenForm : baseline[form];
+    if (!plan.changes.length && !valueDifferences(saved, page).length) {
       onStage?.(form,'unchanged');
       page = await port.navigate('menu', {before:page, target, form}, signal);
     } else {
       signal.throwIfAborted();
-      // The institution picker already filled the read-only controls on this page.
+      // An unsaved correction or institution selection may already match the patch.
       if(plan.changes.length)page = (await port.request('fill', {before:page, target, form, patch}, signal)).page;
       assertTarget(page, target); assertInput(page, form);
       const expected = page;
       page = await port.navigate('confirm', {before:page, target, form, expected}, signal);
       assertTarget(page, target);
       if (page.phase === 'unchanged' && formId(page) === form) {
-        if(institutionChanged)fail('verification_failed');
+        clean(valueDifferences(saved, expected));
         page = await port.navigate('back', {before:page, target, form}, signal);
         assertTarget(page, target); assertInput(page, form); clean(valueDifferences(expected, page));
         onStage?.(form,'unchanged');

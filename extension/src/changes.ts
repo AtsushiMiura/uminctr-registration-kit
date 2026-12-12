@@ -11,9 +11,9 @@ export function changesFor(form:string,page:Page,patch:Patch,saved?:Page) {
   const changes:Change[]=[];
   for (const field of page.fields) {
     const {name,value}=field;
-    const before=field.readOnly ? saved?.fields.find(f=>f.name===name)?.value ?? value : value;
+    const before=saved?.fields.find(f=>f.name===name)?.value ?? value;
     const assigned=Object.hasOwn(patch,name);
-    const after=assigned?patch[name]:value;
+    const after=assigned?patch[name]:field.readOnly?value:before;
     if (assigned && sameValue(before,after)) continue;
     const kind=sameValue(before,after)?'維持':empty(after)?'消去':empty(before)?'追加':'変更';
     changes.push({kind,form,field,before,after});
