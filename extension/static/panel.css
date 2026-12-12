@@ -90,8 +90,17 @@ nav button:focus-visible { outline-offset: -3px; }
 }
 #check-counts button { font-size: var(--small); padding: var(--s1); border-color: transparent; }
 #word-count { background: var(--tint); }
-#umin-count.has-errors { color: var(--danger); background: var(--warning); border-color: var(--danger); }
-#input-errors, .umin-error, #stop-context { display: grid; gap: var(--s2); }
+#umin-count.has-errors, #check-counts #required-count { color: var(--danger); background: var(--warning); border-color: var(--danger); }
+#required-count { grid-column: 1 / -1; }
+#input-errors, .umin-error, #stop-context, #required-check { display: grid; gap: var(--s2); }
+#required-check h3 { color: var(--danger); }
+#required-check button {
+  display: grid; grid-template-columns: 1fr auto; column-gap: var(--s2);
+  font-size: var(--small); text-align: left;
+}
+#required-check button .hint { grid-column: 1 / -1; }
+.required-link { align-self: center; white-space: nowrap; }
+.field:is(:has(.required-note),[data-umin-error="rejected"]) :is(.badge,.blank-note) { display: none; }
 #input-errors:has(.umin-error:not([data-state="reviewed"])) h3, .umin-error strong, #stop-context h3 { color: var(--danger); }
 .umin-error {
   padding: var(--s3); border: 1px solid var(--danger); border-radius: var(--radius);
@@ -100,7 +109,7 @@ nav button:focus-visible { outline-offset: -3px; }
 .umin-error summary { font-size: var(--small); }
 .reviewed-errors .umin-error { margin-top: var(--s2); border-color: var(--line); }
 .reviewed-errors strong { color: var(--brand); }
-.field[data-umin-error] { border-left: 3px solid var(--danger); padding-left: var(--s2); }
+.field[data-umin-error], .field:has(.required-note) { border-left: 3px solid var(--danger); padding-left: var(--s2); }
 .field[data-umin-error="reviewed"] { border-color: var(--brand); }
 .umin-note { margin: 0; }
 label { display: block; }

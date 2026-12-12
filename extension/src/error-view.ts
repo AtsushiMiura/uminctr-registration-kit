@@ -14,6 +14,41 @@ export function displayStop(box:HTMLElement,form:string,operation:keyof typeof o
   box.hidden=false;
 }
 
+export function requiredChecklist(box:HTMLElement, count:HTMLButtonElement, missing:Entry[], jump:(name:string)=>void) {
+  for(const control of document.querySelectorAll('#editor [aria-describedby^="required-"]'))control.removeAttribute('aria-describedby');
+  for(const note of document.querySelectorAll('.required-note'))note.remove();
+  box.replaceChildren();
+  box.hidden=count.hidden=!missing.length;
+  count.textContent=missing.length?`事前照合　必須欄の未入力 ${missing.length}件`:'';
+  if(!missing.length)return;
+  const heading=node('h3','未入力の必須欄を確認');
+  heading.tabIndex=-1;
+  box.append(heading,node('p','保存先も空欄です。項目を選び、パネルで補ってから再照合してください。','issue'));
+  for(const {field,form,keep} of missing) {
+    const context=[...new Set([formNames[form],field.section.split('/')[0]])].join(' ＞ ');
+    const label=[field.heading.split('/')[0],field.language,field.rowLabel].filter(Boolean).join(' ・ ');
+    const button=node('button');
+    button.setAttribute('aria-label',context+' ＞ '+label.replaceAll(' ・ ',' ＞ ')+'　入力欄へ');
+    button.append(node('span',context,'hint'),node('strong',label),node('span','入力欄へ','required-link'));
+    button.onclick=()=>jump(field.name);
+    box.append(button);
+    const control=document.getElementById('field-'+field.name)!;
+    const unit=control.closest('.field')!;
+    let note=unit.querySelector('.required-note');
+    if(!note){
+      const message=keep?'維持する値がありません。「維持する」を外して入力してください。':
+        /^[iw]_zip$/.test(field.name)?'原稿の住所や補足を確認し、郵便番号を半角で入力してください。':
+        field.options?'選択してください。':'原稿や補足を確認して入力してください。';
+      note=node('p','必須欄の未入力　'+message,'issue required-note');
+      note.id='required-'+field.name;
+      unit.querySelector('.field-head')!.after(note);
+    }
+    if(field.rowLabel)note.append('　'+field.language+'の'+field.rowLabel);
+    const target=keep?unit.querySelector(':scope > label > input[type=checkbox]')!:control;
+    if(!target.hasAttribute('aria-describedby'))target.setAttribute('aria-describedby',note.id);
+  }
+}
+
 export function errorItem(record:UminError, entries:Entry[], onEdit:()=>void, onLocate?:()=>void) {
   const {form,issue,rejected,state}=record;
   const field=entries.find(e=>e.form===form && e.field.name===issue.name)!.field;

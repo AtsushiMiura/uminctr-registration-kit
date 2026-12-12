@@ -38,6 +38,16 @@ test('an empty date keeps or explicitly clears all three parts, never a mixture'
  entries[2].value='03';
  assert.equal(unitIssues(entries)[0].code,'incomplete_date');
 });
+test('an empty draft preserves a saved required value without offering deletion',()=>{
+ const saved=input('management');
+ const field=saved.fields.find(f=>f.name==='i_zip')!;
+ field.value='1234567';field.mandatoryGroup=true;
+ const {patch,choices}=draftPatch([proposal('i_zip',field.value,'')],saved,new Set());
+ const [change]=changesFor('management',saved,patch,saved,choices);
+ assert.deepEqual(patch,{});
+ assert.equal(change.kind,'維持');
+ assert.equal(change.eraseKey,undefined);
+});
 test('an empty multi-select keeps the selection and deletion uses the right value type',()=>{
  const saved=input('purpose');
  const field=saved.fields.find(f=>f.name==='dcatg')!;

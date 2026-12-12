@@ -1,5 +1,5 @@
 import {captureErrors,recheckError,type UminError} from './umin-errors';
-import {errorItem,displayStop} from './error-view';
+import {errorItem,displayStop,requiredChecklist} from './error-view';
 import {correctionPatch,checkCorrection,type Correction} from './correction';
 import {parseConverted, forms} from './parser';
 import {suggestNames,reviewCount,reviewUnits} from './review';
@@ -7,7 +7,7 @@ import {renderUnit,node,fieldLabel,validationMessages} from './editor';
 import {changesFor,draftPatch,renderChanges} from './changes';
 import type {Converted} from './docx';
 const MAX_FILE = 10 * 1024 * 1024;
-import {Stop, InputRejected, fail, formNames as names, type Entry, type Page, type Patch, type Target, type NewTarget} from './model';
+import {Stop, InputRejected, fail, blank, formNames as names, type Entry, type Page, type Patch, type Target, type NewTarget} from './model';
 import {Transport} from './transport';
 import {inspectAll, runAll, inspectNew, createNew, type Baselines, type SaveStage, type Operation} from './runner';
 import {planPatch,sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
@@ -66,6 +66,9 @@ let baseline: Baselines = {}, patches: Record<string,Patch> = {}, busy = false, 
 let parseWorker: Worker | undefined;
 let correction:Correction|undefined;
 let uminErrors:UminError[]=[];
+// Only the fields found blank in the last comparison, never an executable plan.
+let requiredGaps:Entry[]=[];
+const stillBlank=()=>requiredGaps.filter(e=>e.keep || blank(e.value));
 let operation:{form:string;step:Operation|'institution'}|undefined;
 let lastStage:SaveStage|undefined;
 function track(form:string,step:Operation|'institution'){operation={form,step};}
@@ -119,6 +122,10 @@ function invalidate(rechecking=false,edited?:Entry[]) {
   // Discard every executable approval, but keep the last check for unaffected
   // fields. Clearing a deletion can change more than the edited field.
   reopenReviewed(erasures.size?undefined:edited);
+  if(!edited && requiredGaps.length){
+    requiredGaps=[];
+    requiredChecklist($('required-check'),$('required-count'),[],jumpTo);
+  }
   if(!rechecking)erasures.clear();
   decisionsPending=false;
   const reviewed=!!$('review').childElementCount;
@@ -137,6 +144,7 @@ function updateButtons() {
   const loaded=entries.length>0;
   $('check-counts').hidden=!loaded;
   $<HTMLButtonElement>('word-count').disabled=busy;
+  $<HTMLButtonElement>('required-count').disabled=busy;
   if(!busy)showErrors();else $<HTMLButtonElement>('umin-count').disabled=true;
   for (const step of steps.slice(1)) $(step).hidden=!loaded;
   for (const button of document.querySelectorAll<HTMLButtonElement>('nav button')) {
@@ -165,18 +173,30 @@ function updateButtons() {
   $('discard').hidden=!loaded;
   $('file').hidden=loaded;
   document.querySelector<HTMLLabelElement>('label[for=file]')!.hidden=loaded;
-  for (const id of ['edit','institutions','review','input-errors']) $(id).toggleAttribute('inert',busy);
+  for (const id of ['edit','institutions','review','input-errors','required-check']) $(id).toggleAttribute('inert',busy);
 }
 function pendingCount() {
   return reviewCount(entries.filter(e=>e.form==='basic'||selectedForms.includes(e.form)));
 }
 function filterNote(count:number) {
+  if(stillBlank().length && pendingOnly && !count){
+    $('filter-note').textContent='Wordの要確認はありません。上部の「事前照合」から必須欄を確認できます。';
+    return;
+  }
   if(activeErrors().length && pendingOnly && !count) {
     $('filter-note').textContent='Wordの要確認はありません。上部の「UMIN」から指摘と修正状況を確認できます。';
     return;
   }
   $('filter-note').textContent=!pendingOnly ? 'すべての転記対象と照合用の基本情報を表示しています。' :
     count ? '表示を絞っても転記対象は変わりません。' : '要確認はありません。「すべて」で内容を見直せます。';
+}
+function showRequired() {
+  const missing=stillBlank();
+  requiredChecklist($('required-check'),$('required-count'),missing,jumpTo);
+  if(pendingCount())return;
+  $('next').textContent=missing.length?'必須欄へ':'再照合';
+  progress(missing.length?`未入力の必須欄が${missing.length}件あります。補ってから再照合してください。`:
+    '必須欄を編集しました。再照合して差分を確認してください。');
 }
 function reviewStatus(invalidated=false) {
   const count=pendingCount();
@@ -190,6 +210,7 @@ function reviewStatus(invalidated=false) {
   showErrors();
   const lockedNew=newLockReason();
   if(lockedNew){progress(lockedNew);return;}
+  if(requiredGaps.length){showRequired();if(!count)return;}
   progress((invalidated?'内容が変わったため、再照合が必要です。':'')+note);
 }
 function filterFields(only:boolean) {
@@ -221,7 +242,12 @@ function jumpTo(name:string) {
   filterFields(false);
   const box=control.closest<HTMLElement>('.field')!;
   showField(control.matches('input:enabled,textarea:enabled,select:enabled')?control:box.querySelector<HTMLElement>('input:enabled,textarea:enabled,select:enabled,button:enabled')!);
+  if(box.querySelector('.required-note'))box.scrollIntoView?.({block:'start'});
 }
+$('required-count').onclick=()=>{
+  visit('compare',false);
+  focusAt($('required-check').querySelector('h3')!);
+};
 function activeErrors() {
   return mode==='new'?uminErrors.filter(r=>r.form==='basic'):uminErrors;
 }
@@ -318,6 +344,11 @@ function nextPending() {
 }
 $('next').onclick=()=> {
   if(decisionsPending){void preflight();return;}
+  if(requiredGaps.length && !pendingCount()){
+    const [next]=stillBlank();
+    if(next)jumpTo(next.field.name);else void preflight();
+    return;
+  }
   if(document.querySelector('#review input:checked'))visit('save');
   else if($('review').childElementCount)focusAt($('review').querySelector('h3')!);
   else if(correction && !pendingCount())void preflight();
@@ -620,6 +651,11 @@ async function preflight() { await job(async()=>{
     const plan=planPatch(baseline[form],form,patches[form]);
     const rejected=reconcile(form,saved??baseline[form],patch,!correction && !plan.issues.length);
     for (const issue of [...plan.issues,...rejected]) {
+      if(issue.code==='missing_required'){
+        // The same missing value can already be in UMIN's rejection history.
+        if(!rejected.some(r=>r.name===issue.name))requiredGaps.push(entries.find(e=>e.form===form && e.field.name===issue.name)!);
+        continue;
+      }
       errors++;
       review.append(node('p',validationText(form,issue),'issue'));
       if ('name' in issue && typeof issue.name==='string') {
@@ -664,6 +700,11 @@ async function preflight() { await job(async()=>{
   });
   review.append(recheck);
   $('next').textContent='差分へ';
+  if(requiredGaps.length){
+    showRequired();filterNote(pendingCount());
+    focusAt($('required-check').querySelector('h3')!);
+    return;
+  }
   focusAt(heading);
   if(errors){progress(`${errors}件の問題があります。該当欄を確認してください。`);return;}
   filterNote(pendingCount());
