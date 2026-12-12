@@ -135,8 +135,8 @@ pre { font-family: inherit; white-space: pre-wrap; padding: var(--s2); border-ra
 .erase summary, .erase strong { color: var(--danger); }
 .diff button { width: 100%; }
 #review > label { font-size: var(--body); font-weight: 650; padding-top: var(--s3); }
-#results { display: grid; grid-template-columns: 1fr auto; gap: var(--s2); }
-#results dd { font-weight: 650; }
+#results, #previous-outcome dl { display: grid; grid-template-columns: 1fr auto; gap: var(--s2); }
+#results dd, #previous-outcome dd { font-weight: 650; }
 footer { border-top: 1px solid var(--line); font-size: var(--small); }
 footer button { flex: none; font-size: var(--small); }
 #status { flex: 1; max-height: 24dvh; overflow-y: auto; }

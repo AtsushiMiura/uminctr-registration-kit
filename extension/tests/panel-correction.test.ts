@@ -23,14 +23,14 @@ test('a rejected management form identifies the field and stops before save',asy
  await import('../src/panel');
  Object.defineProperty(get('file'),'files',{value:[{name:'test.docx',size:bytes.byteLength,arrayBuffer:async()=>bytes}]});
  get('file').dispatchEvent(new w.Event('change'));await settle();
- for(const i of [0,1,3,4])doc.querySelectorAll<HTMLInputElement>('#form-scope input')[i].click();
+ for(const i of [0,1,3])doc.querySelectorAll<HTMLInputElement>('#form-scope input')[i].click();
  for(const el of doc.querySelectorAll<HTMLSelectElement>('#editor select')){
    el.value='';el.dispatchEvent(new w.Event('change'));
  }
  for(const button of doc.querySelectorAll<HTMLButtonElement>('#editor [data-pending] button'))button.click();
  assert.match(get('status').textContent!,/要確認 0件/);
 
- const basic=input(),management=input('management'),calls:string[]=[];
+ const basic=input(),management=input('management'),progress=input('progress'),calls:string[]=[];
  const field=(page:Page,name:string)=>page.fields.find(f=>f.name===name)!;
  field(management,'i_zip').value='0000000';
  const zip=get('field-i_zip');
@@ -57,14 +57,41 @@ test('a rejected management form identifies the field and stops before save',asy
      else if(action==='confirm')page={...structuredClone(expected),
        documentId:'returned-input',inputErrors:[{name:'discldt_yyyy',code:'past_disclosure_date'}]
      };
-     else page=action==='menu'?menu():structuredClone(form==='basic'?basic:management);
+     else page=action==='menu'?menu():structuredClone(form==='basic'?basic:form==='progress'?progress:management);
      return structuredClone(page);
    }
  });
+ const switchMode=(next:string)=>{get('mode').value=next;get('mode').dispatchEvent(new w.Event('change'));};
+ const scope=()=>[...doc.querySelectorAll('#form-scope input:checked')].map(e=>e.parentElement!.textContent);
+ const keepZip=()=>get('field-w_zip').closest('section')!.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+ keepZip().click();
+ get('all').click();
+ switchMode('new');assert.deepEqual(scope(),['基本情報']);
+ switchMode('resume');assert.deepEqual(scope(),['管理情報等','進捗等']);
+ assert.equal(get('all').getAttribute('aria-pressed'),'true');
+ assert.ok(keepZip().checked);
+ assert.equal(get('field-i_zip').value,'1234567');
  get('preflight').click();await settle();
  doc.querySelector<HTMLInputElement>('#review input[type=checkbox]')!.click();
+ assert.equal(get('run').disabled,false);
+ assert.deepEqual(calls,['open','menu','open','menu','open']);
+ switchMode('new');
+ assert.equal(get('run').disabled,true);
+ assert.equal(doc.querySelector('#review input'),null);
+ assert.equal(doc.querySelector('nav [aria-current]')?.getAttribute('data-step'),'start');
+ get('preflight').click();await settle();
+ assert.match(get('status').textContent!,/途中再開/);
+ switchMode('resume');
+ assert.deepEqual(scope(),['管理情報等','進捗等']);
+ assert.match(get('compare-note').textContent!,/入力画面を開いたまま/);
+ get('preflight').click();await settle();
+ assert.deepEqual(calls,['open','menu','open','menu','open'],'same page is rechecked without navigation');
+ calls.length=0;
+ doc.querySelector<HTMLInputElement>('#review input[type=checkbox]')!.click();
  get('run').click();await settle();
- assert.deepEqual(calls,['open','menu','open','fill','confirm']);
+ assert.deepEqual(calls,['fill','confirm']);
+ assert.equal(get('mode').disabled,true);
+ assert.equal(get('result-progress').textContent,'未処理');
  assert.equal(get('result-management').textContent,'保存前に停止');
  assert.equal(get('recovery').hasAttribute('open'),false);
  const errors=get('input-errors');
@@ -98,4 +125,9 @@ test('a rejected management form identifies the field and stops before save',asy
  assert.equal(get('result-management').textContent,'保存確認済み');
  assert.equal(get('input-errors').hidden,true);
  assert.equal(get('mode').disabled,false);
+ assert.deepEqual(scope(),['進捗等']);
+ calls.length=0;await check();
+ assert.deepEqual(calls,['open','menu','open','menu']);
+ assert.equal(page.phase,'menu');
+ assert.equal(get('run').disabled,true);
 });
