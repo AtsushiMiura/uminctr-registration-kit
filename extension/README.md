@@ -1,26 +1,35 @@
-# UMIN-CTR 転記補助 1.0
+# UMIN-CTR 転記補助 1.1
 
 定型DOCXを端末内で解析し、要確認項目を確定してから、新規作成と既存下書きへの転記・照合を行うManifest V3拡張です。文書変換にはMammothを同梱しています。サーバー・外部AI・ローカル補助アプリは不要です。
 
 ## ZIPから使い始める
 
-公開版には本番用の `umin-ctr-production-draft-1.0.zip` を使います。[リリースページ](https://github.com/AtsushiMiura/uminctr-registration-kit/releases/tag/v1.0.0)からも取得できます。ZIPを使う場合、CodexやNode.jsのインストールは不要です。
+[リリース v1.1.0](https://github.com/AtsushiMiura/uminctr-registration-kit/releases/tag/v1.1.0) から、使用する環境に合ったZIPを選んでください。CodexやNode.jsのインストールは不要です。
 
-このページの開発版の操作説明には、公開済みのZIPに含まれない変更があります。手元で変更を試す場合は[開発者向けのビルド手順](#開発者向けのビルド手順)を参照してください。
+| 使用する環境 | ダウンロード |
+| --- | --- |
+| 練習環境 | [umin-ctr-practice-1.1.zip](https://github.com/AtsushiMiura/uminctr-registration-kit/releases/download/v1.1.0/umin-ctr-practice-1.1.zip) |
+| 本番・登録前の下書き | [umin-ctr-production-draft-1.1.zip](https://github.com/AtsushiMiura/uminctr-registration-kit/releases/download/v1.1.0/umin-ctr-production-draft-1.1.zip) |
 
 ### インストール
 
 1. ZIPを展開し、展開したフォルダーを保管する場所に置きます。読み込み後はフォルダーを移動・削除しないでください。
 2. Chromeのアドレスバーに `chrome://extensions` と入力し、右上の「デベロッパー モード」をオンにします。
 3. 「パッケージ化されていない拡張機能を読み込む」を押し、展開先の `manifest.json` が入っているフォルダーを選びます。
-4. 一覧に「UMIN-CTR 転記補助（本番・登録前）」が表示され、有効になっていることを確認します。Chrome右上の拡張機能メニューからピン留めすると、開きやすくなります。
+4. 一覧で「UMIN-CTR 転記補助（練習環境）」または「UMIN-CTR 転記補助（本番・登録前）」のうち、使う方が有効になっていることを確認します。Chrome右上の拡張機能メニューからピン留めすると、開きやすくなります。
 
-業務端末などで拡張機能の追加が制限されている場合は、管理者に確認してください。練習用も入れている場合は、使用する方だけを有効にします。読み込み操作の詳細は[Chrome公式の手順](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)を参照してください。
+業務端末などで拡張機能の追加が制限されている場合は、管理者に確認してください。両方入れている場合は、使用する方だけを有効にします。読み込み操作の詳細は[Chrome公式の手順](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)を参照してください。
+
+### 旧版からの更新
+
+1. 転記や照合が終わったら、UMINでの保存状況を確認します。パネル内だけで修正した内容は、必要に応じて手元の原稿に反映してからパネルを閉じてください。
+2. 使用中の拡張と同じ環境のZIPを展開します。Chromeに読み込んだフォルダーの場所は変えず、中身を新版に差し替えます。練習用と本番用は別々のフォルダーで管理してください。
+3. `chrome://extensions` で対象の拡張の「再読み込み」を押し、パネル上部の環境名と `v1.1` を確認します。作業を再開する場合は、一覧から対象の下書きを開き直し、DOCXを読み込んで事前照合してください。
 
 ### 初回の設定と入力
 
 1. 定型Word原稿を端末のWordで「Word文書（.docx）」として保存します。オンライン変換は使いません。
-2. Chromeで[UMIN-CTRの本番ページ](https://www.umin.ac.jp/ctr/index-j.htm)を開きます。新規作成なら新規登録へ進んでBASIC認証を済ませ、空の基本情報画面を開きます。途中再開なら「入力中の臨床試験一覧」から対象の下書きを選び、フォーム選択画面を開きます。
+2. Chromeで[練習用の案内ページ](https://www.umin.ac.jp/ctr/Test-HP.htm)または[本番ページ](https://www.umin.ac.jp/ctr/index-j.htm)を開きます。新規作成なら新規登録へ進んでBASIC認証を済ませ、空の基本情報画面を開きます。途中再開なら「入力中の臨床試験一覧」から対象の下書きを選び、フォーム選択画面を開きます。
 3. UMINの入力画面でサイト設定を開き、`center6.umin.ac.jp` の「ポップアップとリダイレクト」を「許可」にします。設定方法は[Chromeのヘルプ](https://support.google.com/chrome/answer/95472?hl=ja)を参照してください。
 4. 拡張アイコンを押してパネルを開き、開始位置を選んでDOCXを読み込みます。氏名や選択肢などの要確認項目を確定してください。
 5. 「事前照合（保存しません）」を押します。初回にChromeが求めるUMINへのアクセスを許可し、対象試験と上書きする差分を確認してください。管理情報画面に残るのは通常の動作です。

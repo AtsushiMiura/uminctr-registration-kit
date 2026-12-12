@@ -16,11 +16,11 @@ $fill-umin-registration-draft
 
 部分修正では対象項目と変更内容も指定してください。練習画面で試す場合は「ダミー入力でテスト」と明記します。原稿や入力済みデータはリポジトリに保存しないでください。
 
-## Chrome拡張「UMIN-CTR 転記補助 1.0」
+## Chrome拡張「UMIN-CTR 転記補助 1.1」
 
 定型DOCXを端末内で読み取り、確認が必要な項目を確定してからUMINへ一括転記する拡張も同梱しています。外部AIは使わず、練習環境と本番の登録前下書きに対応し、最終確認画面へ進む手前で停止します。導入方法・対応書式・検証範囲は[拡張のREADME](extension/README.md)を参照してください。
 
-本番用ZIPを受け取った方は、[インストールから入力開始までの手順](extension/README.md#zipから使い始める)をご覧ください。CodexやNode.jsのインストールは不要です。
+[リリース v1.1.0](https://github.com/AtsushiMiura/uminctr-registration-kit/releases/tag/v1.1.0) から練習用または本番の登録前下書き用のZIPをダウンロードし、[インストール・更新手順](extension/README.md#zipから使い始める)に沿って設定してください。CodexやNode.jsのインストールは不要です。
 
 ### 配布用ZIPの作成
 
