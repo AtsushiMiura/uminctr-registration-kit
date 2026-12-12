@@ -6,9 +6,11 @@ import type {Page,Patch} from '../src/model';
 import {Transport} from '../src/transport';
 import {dom,docx,input,menu,p,confirmed} from './helpers';
 
-test('a rejected management form identifies the field and stops before save',async t=>{
+for(const viaMenu of [false,true])test(viaMenu
+ ? 'returning to the menu retains both UMIN errors until each correction is verified'
+ : 'a rejected management form identifies the field and stops before save',async t=>{
  const w=dom().window, doc=w.document;
- t.after(()=>w.close());
+ t.after(()=>{w.close();Reflect.deleteProperty(globalThis,'window');});
  const bytes=await docx({'0:3:1':p('架空の検証試験'),'0:5:1':p('■日本/Japan'),'18:1:1':p('2031年1月1日')});
  const result=await convertDocx(bytes);
  t.mock.timers.enable({apis:['Date'],now:Date.parse('2030-12-30T00:00:00Z')});
@@ -20,9 +22,10 @@ test('a rejected management form identifies the field and stops before save',asy
    postMessage(){this.onmessage({data:{ok:true,result}});}
    terminate(){}
  },chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:1}]}}});
- await import('../src/panel');
+ await import('../src/panel.ts?viaMenu='+viaMenu);
  Object.defineProperty(get('file'),'files',{value:[{name:'test.docx',size:bytes.byteLength,arrayBuffer:async()=>bytes}]});
- get('file').dispatchEvent(new w.Event('change'));await settle();
+ const load=async()=>{get('file').dispatchEvent(new w.Event('change'));await settle();};
+ await load();
  for(const i of [0,1,3])doc.querySelectorAll<HTMLInputElement>('#form-scope input')[i].click();
  for(const el of doc.querySelectorAll<HTMLSelectElement>('#editor select')){
    el.value='';el.dispatchEvent(new w.Event('change'));
@@ -38,6 +41,8 @@ test('a rejected management form identifies the field and stops before save',asy
  basic.fields.find(f=>f.name==='titlesj')!.value=basic.identity.scientificTitle!;
  basic.fields.find(f=>f.name==='region')!.value=['01'];
  for(const field of management.fields)if(field.readOnly)field.value='その他';
+ const inputErrors:Page['inputErrors']=[{name:'discldt_yyyy',code:'past_disclosure_date'}];
+ if(viaMenu)inputErrors.push({name:'i_zip',code:'invalid_input'});
  let page=menu();
  Object.assign(Transport.prototype,{
    read:async()=>structuredClone(page),
@@ -54,9 +59,7 @@ test('a rejected management form identifies the field and stops before save',asy
      calls.push(action);
      if(action==='confirm'&&expected.documentId==='returned-input')page=confirmed(expected);
      else if(action==='save')page=confirmed(expected,'saved');
-     else if(action==='confirm')page={...structuredClone(expected),
-       documentId:'returned-input',inputErrors:[{name:'discldt_yyyy',code:'past_disclosure_date'}]
-     };
+     else if(action==='confirm')page={...structuredClone(expected),documentId:'returned-input',inputErrors};
      else page=action==='menu'?menu():structuredClone(form==='basic'?basic:form==='progress'?progress:management);
      return structuredClone(page);
    }
@@ -98,21 +101,78 @@ test('a rejected management form identifies the field and stops before save',asy
  assert.equal(errors.hidden,false);
  assert.match(errors.textContent!,/一般公開日/);
  assert.match(errors.textContent!,/過去/);
- errors.querySelector('button')!.click();
- assert.equal(doc.activeElement?.id,'field-discldt_yyyy');
  calls.length=0;
  const check=async()=>{get('preflight').click();await settle();};
+ if(viaMenu){
+   const bothErrors=()=>{
+     assert.match(get('pending').textContent!,/Word.*0/);
+     assert.match(get('word-count').textContent!,/Word.*0/);
+     assert.equal(get('umin-count').closest('[hidden]'),null);
+     assert.match(get('umin-count').textContent!,/UMIN.*2/);
+     assert.equal(errors.hidden,false);
+     for(const text of ['管理情報等','一般公開日','郵便番号','過去','確認画面','保存前'])assert.ok(errors.textContent!.includes(text),text);
+     get('umin-count').click();
+     assert.equal(doc.activeElement,errors.querySelector('h3'));
+     assert.equal(get('run').disabled,true);
+   };
+   bothErrors();
+   page=menu();await check();
+   bothErrors();
+   assert.deepEqual(scope(),['管理情報等','進捗等']);
+   assert.deepEqual(calls,[],'a menu alone does not establish a save');
+   assert.match(errors.textContent!,/その他の管理情報/);
+   assert.doesNotMatch(errors.textContent!,/UMINの該当欄を見る/);
+   const notes=errors.querySelectorAll<HTMLButtonElement>('button');
+   notes[1].click();
+   assert.equal(doc.activeElement,get('field-i_zip'));
+   assert.ok(get('field-i_zip').closest('[data-umin-error]'));
+   assert.ok(get('field-discldt_yyyy').closest('[data-umin-error]'));
+   get('word-count').click();
+   bothErrors();
+
+   // Only the corrected postal code is present in both the draft and the panel.
+   field(management,'i_zip').value='7654321';
+   const corrected=get('field-i_zip');
+   corrected.value='7654321';corrected.dispatchEvent(new w.Event('input'));
+   assert.match(get('umin-count').textContent!,/UMIN.*2/,'an unverified edit cannot clear a rejection');
+   await check();
+   assert.deepEqual(calls,['open','menu','open','menu','open']);
+   assert.match(get('umin-count').textContent!,/UMIN.*1/);
+   assert.equal(errors.hidden,false);
+   assert.match(errors.textContent!,/一般公開日/);
+   assert.match(errors.textContent!,/過去/);
+   assert.doesNotMatch(errors.textContent!,/郵便番号/);
+   assert.equal(get('field-i_zip').closest('[data-umin-error]'),null);
+   assert.ok(get('field-discldt_yyyy').closest('[data-umin-error]'));
+   assert.equal(doc.querySelector('#review input[type=checkbox]'),null,'the rejected date cannot be resubmitted');
+   assert.equal(get('run').disabled,true);
+   calls.length=0;
+   await load();
+   assert.equal(errors.hidden,true);
+   assert.doesNotMatch(errors.textContent!,/一般公開日|郵便番号/);
+   assert.ok(get('umin-count').closest('[hidden]') || /UMIN.*0/.test(get('umin-count').textContent!));
+   assert.deepEqual(calls,[]);
+   return;
+ }
+ errors.querySelector('button')!.click();
+ assert.equal(doc.activeElement?.id,'field-discldt_yyyy');
  await check();
  assert.equal(doc.querySelector('#review input'),null,'unchanged rejected value cannot be approved');
  assert.deepEqual(calls,[]);
  const day=get('field-discldt_dd');day.value='02';day.dispatchEvent(new w.Event('input'));
+ assert.match(get('word-count').textContent!,/Word.*1/,'editing the date reopens its Word review');
+ assert.match(get('umin-count').textContent!,/UMIN.*1/);
  day.closest('section')!.querySelector('button')!.click();
+ assert.match(get('word-count').textContent!,/Word.*0/);
+ assert.match(get('umin-count').textContent!,/UMIN.*1/,'confirming a Word date cannot clear a UMIN rejection');
  const original=structuredClone(page);
  page.documentId='another';await check();
  assert.equal(doc.querySelector('#review input'),null);
  page=structuredClone(original);await check();
  assert.equal(get('run').disabled,true);
  assert.match(get('review').textContent!,/0000000/,'compare with saved draft');
+ assert.match(errors.textContent!,/保存待ち/,'preflight alone cannot prove acceptance');
+ assert.match(get('umin-count').textContent!,/1件/);
  assert.match(get('review').textContent!,/1234567/);
  assert.deepEqual(calls,[]);
  get('field-i_zip').closest('section')!.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
