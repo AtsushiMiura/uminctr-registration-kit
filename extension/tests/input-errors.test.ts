@@ -150,6 +150,7 @@ test('a shared rejection points to the sole empty language, or accepts edits und
   const missing=check('入力されていません。','');
   assert.deepEqual(missing.page.inputErrors,[{name:'title',code:'missing_input'}]);
   assert.equal(recheckError(missing.record,missing.page,{titlej:'変更'}),'rejected');
+  assert.equal(recheckError(missing.record,missing.page,{title:'　 '}),'rejected');
   assert.equal(recheckError(missing.record,missing.page,{title:'Sample'}),'reviewed');
   const generic=check('入力内容に誤りがあります。','Example');
   assert.equal(recheckError(generic.record,generic.page,{title:'Sample'}),'reviewed');

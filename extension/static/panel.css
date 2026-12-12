@@ -92,13 +92,16 @@ nav button:focus-visible { outline-offset: -3px; }
 #word-count { background: var(--tint); }
 #umin-count.has-errors { color: var(--danger); background: var(--warning); border-color: var(--danger); }
 #input-errors, .umin-error, #stop-context { display: grid; gap: var(--s2); }
-#input-errors h3, .umin-error strong, #stop-context h3 { color: var(--danger); }
+#input-errors:has(.umin-error:not([data-state="reviewed"])) h3, .umin-error strong, #stop-context h3 { color: var(--danger); }
 .umin-error {
   padding: var(--s3); border: 1px solid var(--danger); border-radius: var(--radius);
   font-size: var(--small); background: var(--paper);
 }
 .umin-error summary { font-size: var(--small); }
+.reviewed-errors .umin-error { margin-top: var(--s2); border-color: var(--line); }
+.reviewed-errors strong { color: var(--brand); }
 .field[data-umin-error] { border-left: 3px solid var(--danger); padding-left: var(--s2); }
+.field[data-umin-error="reviewed"] { border-color: var(--brand); }
 .umin-note { margin: 0; }
 label { display: block; }
 label:has(input[type=checkbox]) {

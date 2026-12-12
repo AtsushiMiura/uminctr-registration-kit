@@ -4,10 +4,10 @@ import {Transport} from '../src/transport';
 import {assertUrl} from '../src/policy';
 import {Stop, type Page} from '../src/model';
 
-test('unavailable tab URL stops with a permission explanation before injection',async()=>{
+test('an unreadable tab requests a new action click rather than another host permission',async()=>{
  let injected=false;
  Object.assign(globalThis,{chrome:{tabs:{get:async()=>({id:1})},scripting:{executeScript:async()=>{injected=true;}}}});
- await assert.rejects(new Transport(1).read(),/permission_required/);
+ await assert.rejects(new Transport(1).read(),/tab_access_required/);
  assert.equal(injected,false);
 });
 

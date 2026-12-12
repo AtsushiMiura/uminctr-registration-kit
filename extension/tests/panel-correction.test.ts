@@ -74,7 +74,18 @@ for(const viaMenu of [false,true])test(viaMenu
  assert.equal(get('all').getAttribute('aria-pressed'),'true');
  assert.ok(keepZip().checked);
  assert.equal(get('field-i_zip').value,'1234567');
+ if(viaMenu){
+   field(management,'fund_nm').value='架空機関';
+   get('preflight').click();await settle();
+   assert.equal(get('stop-context').hidden,false);
+   assert.match(get('stop-context').textContent!,/機関の選択/);
+   assert.equal(doc.querySelector('#review input'),null);
+   const institution=get('field-fund_nm');
+   institution.value='manual';institution.dispatchEvent(new w.Event('change'));
+   assert.equal(get('stop-context').hidden,false,'selecting manual alone is not verification');
+ }
  get('preflight').click();await settle();
+ assert.equal(get('stop-context').hidden,true,'a verified choice clears the stale instruction');
  doc.querySelector<HTMLInputElement>('#review input[type=checkbox]')!.click();
  assert.equal(get('run').disabled,false);
  assert.deepEqual(calls,['open','menu','open','menu','open']);
@@ -116,12 +127,29 @@ for(const viaMenu of [false,true])test(viaMenu
      assert.equal(get('run').disabled,true);
    };
    bothErrors();
+   const corrected=get('field-i_zip');
+   corrected.value='7654321';corrected.dispatchEvent(new w.Event('input'));
+   await check();
+   assert.match(get('umin-count').textContent!,/入力エラー 1件/);
+   assert.match(errors.textContent!,/保存待ち 1件/);
+   assert.match(errors.querySelector('.umin-error')!.textContent!,/一般公開日/);
+   assert.match(get('field-i_zip').closest('section')!.querySelector('.umin-note')!.textContent!,/保存待ち/);
+   assert.equal(doc.querySelector('#review input[type=checkbox]'),null);
+   assert.equal(get('run').disabled,true);
+   const unrelated=get('field-i_orgj');
+   unrelated.value='架空';unrelated.dispatchEvent(new w.Event('input'));
+   assert.match(get('umin-count').textContent!,/入力エラー 1件/,'an unrelated edit does not reopen the postal code');
+   assert.match(errors.textContent!,/保存待ち 1件/);
+   corrected.value='1234567';corrected.dispatchEvent(new w.Event('input'));
+   bothErrors();
+   corrected.value='7654321';corrected.dispatchEvent(new w.Event('input'));
    page=menu();await check();
    bothErrors();
    assert.deepEqual(scope(),['管理情報等','進捗等']);
    assert.deepEqual(calls,[],'a menu alone does not establish a save');
    assert.match(errors.textContent!,/その他の管理情報/);
    assert.doesNotMatch(errors.textContent!,/UMINの該当欄を見る/);
+   assert.match(errors.textContent!,/保存内容を再照合（保存しません）/);
    const notes=errors.querySelectorAll<HTMLButtonElement>('button');
    notes[1].click();
    assert.equal(doc.activeElement,get('field-i_zip'));
@@ -132,10 +160,9 @@ for(const viaMenu of [false,true])test(viaMenu
 
    // Only the corrected postal code is present in both the draft and the panel.
    field(management,'i_zip').value='7654321';
-   const corrected=get('field-i_zip');
-   corrected.value='7654321';corrected.dispatchEvent(new w.Event('input'));
+   assert.equal(get('field-i_zip').value,'7654321');
    assert.match(get('umin-count').textContent!,/UMIN.*2/,'an unverified edit cannot clear a rejection');
-   await check();
+   errors.querySelector<HTMLButtonElement>('button.primary')!.click();await settle();
    assert.deepEqual(calls,['open','menu','open','menu','open']);
    assert.match(get('umin-count').textContent!,/UMIN.*1/);
    assert.equal(errors.hidden,false);
@@ -172,7 +199,8 @@ for(const viaMenu of [false,true])test(viaMenu
  assert.equal(get('run').disabled,true);
  assert.match(get('review').textContent!,/0000000/,'compare with saved draft');
  assert.match(errors.textContent!,/保存待ち/,'preflight alone cannot prove acceptance');
- assert.match(get('umin-count').textContent!,/1件/);
+ assert.match(get('umin-count').textContent!,/保存待ち 1件/);
+ assert.doesNotMatch(errors.textContent!,/本日（日本時間）以降の日付を指定/);
  assert.match(get('review').textContent!,/1234567/);
  assert.deepEqual(calls,[]);
  get('field-i_zip').closest('section')!.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
