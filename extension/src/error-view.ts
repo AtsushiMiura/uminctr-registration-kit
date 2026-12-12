@@ -14,7 +14,7 @@ export function displayStop(box:HTMLElement,form:string,operation:keyof typeof o
   box.hidden=false;
 }
 
-export function requiredChecklist(box:HTMLElement, count:HTMLButtonElement, missing:Entry[], jump:(name:string)=>void) {
+export function requiredChecklist(box:HTMLElement, count:HTMLButtonElement, missing:Entry[], jump:(name:string)=>void, basicOnly=false) {
   for(const control of document.querySelectorAll('#editor [aria-describedby^="required-"]'))control.removeAttribute('aria-describedby');
   for(const note of document.querySelectorAll('.required-note'))note.remove();
   box.replaceChildren();
@@ -23,7 +23,9 @@ export function requiredChecklist(box:HTMLElement, count:HTMLButtonElement, miss
   if(!missing.length)return;
   const heading=node('h3','未入力の必須欄を確認');
   heading.tabIndex=-1;
-  box.append(heading,node('p','保存先も空欄です。項目を選び、パネルで補ってから再照合してください。','issue'));
+  const instruction=basicOnly?'途中再開では基本情報は照合のみです。UMINで基本情報を修正・保存し、パネルも同じ内容にして、フォーム選択画面から再照合してください。':
+    '保存先も空欄です。項目を選び、パネルで補ってから再照合してください。';
+  box.append(heading,node('p',instruction,'issue'));
   for(const {field,form,keep} of missing) {
     const context=[...new Set([formNames[form],field.section.split('/')[0]])].join(' ＞ ');
     const label=[field.heading.split('/')[0],field.language,field.rowLabel].filter(Boolean).join(' ・ ');
@@ -36,7 +38,8 @@ export function requiredChecklist(box:HTMLElement, count:HTMLButtonElement, miss
     const unit=control.closest('.field')!;
     let note=unit.querySelector('.required-note');
     if(!note){
-      const message=keep?'維持する値がありません。「維持する」を外して入力してください。':
+      const message=basicOnly?'UMINで基本情報を保存し、パネルの内容と再照合してください。':
+        keep?'維持する値がありません。「維持する」を外して入力してください。':
         /^[iw]_zip$/.test(field.name)?'原稿の住所や補足を確認し、郵便番号を半角で入力してください。':
         field.options?'選択してください。':'原稿や補足を確認して入力してください。';
       note=node('p','必須欄の未入力　'+message,'issue required-note');
@@ -58,11 +61,12 @@ export function errorItem(record:UminError, entries:Entry[], onEdit:()=>void, on
     : fieldLabel(field).replaceAll(' ・ ',' ＞ ');
   const item=node('section','','umin-error');
   item.dataset.state=state;
-  const status=state==='reviewed'?'修正内容を照合済み・保存待ち':state==='unknown'?'保存結果不明':'修正・再照合が必要';
+  const status=state==='unknown'?'保存結果の照合中に停止　保存結果不明':
+    '確認画面への移動時に停止（保存前）　'+(state==='reviewed'?'修正内容を照合済み・保存待ち':'修正・再照合が必要');
   const prefix=formNames[form]+' ＞ ';
   const message=validationMessages[issue.code];
   item.append(node('strong',label.startsWith(prefix)?label:prefix+label),
-    node('p','確認画面への移動時に停止（保存前）　'+status,'hint'),
+    node('p',status,'hint'),
     state==='rejected' ? node('p',message,'error') : node('p','指摘時の理由　'+message.split('。')[0]+'。','hint'));
   const value=node('details');
   const lines=Object.entries(rejected).map(([name,v])=>{
