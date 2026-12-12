@@ -32,11 +32,39 @@ test('one person needs one explicit confirmation, and subsequent edits invalidat
  assert.equal(person.every(e=>!e.resolved),true);assert.equal(reviewCount(person),1);
  assert.equal(person.find(e=>e.field.name==='i_fnamej')!.value,'太郎');
  let changes=0;const ui=renderPerson(person,'i',()=>changes++);document.body.append(ui);
+ assert.match(ui.textContent!,/空欄.*維持/);
  ui.querySelector('button')!.click();assert.equal(person.every(e=>e.resolved),true);assert.equal(reviewCount(person),0);
  const field=ui.querySelector<HTMLInputElement>('input[aria-label="責任研究者 日本語 姓"]')!;
  field.value='別姓';field.dispatchEvent(new document.defaultView!.Event('input'));
  assert.equal(person.every(e=>!e.resolved),true);assert.equal(ui.querySelector('button')!.disabled,false);assert.equal(changes,2);
  ui.remove();
+});
+test('postal codes show the address without guessing and distinguish blank defaults from explicit keep',async()=>{
+ const entries=await parse({'8:4:1':p('架空市 000-0000'),'9:4:1':p('架空町')});
+ for(const name of ['i_zip','w_zip']){
+   const entry=entries.find(e=>e.field.name===name)!;
+   const box=renderUnit([entry],()=>{});document.body.append(box);
+   const code=box.querySelector<HTMLInputElement>('#field-'+name)!;
+   const confirm=box.querySelector('button')!;
+   assert.equal(code.value,'');
+   assert.match(box.textContent!,/住所.*半角/);
+   assert.equal(box.querySelector('pre')!.textContent,entry.source);
+   assert.match(confirm.textContent!,/空欄.*維持/);
+   confirm.click();
+   assert.equal(reviewCount([entry]),0);
+   assert.equal(entry.keep,false);
+   assert.match(box.querySelector('.badge')!.textContent!,/空欄.*維持/);
+   assert.match(box.querySelector('.hint:not([hidden])')!.textContent!,/照合.*消去/);
+   code.value='  ';code.dispatchEvent(new document.defaultView!.Event('input'));
+   assert.match(box.querySelector('.badge')!.textContent!,/空欄.*維持/);
+   code.value='0000000';code.dispatchEvent(new document.defaultView!.Event('input'));
+   assert.doesNotMatch(box.querySelector('.badge')!.textContent!,/維持/);
+   box.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+   assert.ok(entry.keep && code.disabled);
+   box.remove();
+ }
+ const basic=renderUnit([entries.find(e=>e.field.name==='titlej')!],()=>{});
+ assert.doesNotMatch(basic.textContent!,/維持|消去/);
 });
 test('name suggestions never replace edited or unsupported values',async()=>{
  const entries=await parse({'8:1:1':p('架空 太郎')});

@@ -76,6 +76,8 @@ test('panel keeps uncertainty separate from keeping a value, and asks permission
  basic.fields.find(f=>f.name==='region')!.value=['01'];
  const purpose=input('purpose');
  purpose.fields.find(f=>f.name==='cancer')!.value='02';
+ purpose.fields.find(f=>f.name==='disease')!.value='Example';
+ get('field-disease').value='Updated';get('field-disease').dispatchEvent(new w.Event('input'));
  let page=menu();
  Object.assign(Transport.prototype,{
    read:async()=>structuredClone(page),
@@ -86,6 +88,16 @@ test('panel keeps uncertainty separate from keeping a value, and asks permission
  allowed=true;
  await preflight();
  assert.equal(queries,1);
+ // A blank confirmed choice preserves existing data until deletion is explicitly selected.
+ assert.equal(doc.querySelector('#review .erase'),null);
+ const optional=doc.querySelector<HTMLButtonElement>('#review .diff button.danger')!;
+ assert.match(optional.closest('details')!.textContent!,/悪性腫瘍以外/);
+ doc.querySelector<HTMLInputElement>('#review input')!.click();
+ const count=doc.querySelectorAll('#review .diff').length;
+ optional.click();
+ assert.equal(get('run').disabled,true);
+ assert.equal(doc.querySelectorAll('#review .diff').length,count);
+ get('next').click();await new Promise(r=>setImmediate(r));
  const approval=doc.querySelector<HTMLInputElement>('#review input[type=checkbox]')!;
  const erase=doc.querySelector<HTMLDetailsElement>('#review .diff')!;
  assert.ok(erase.open && erase.classList.contains('erase'));
@@ -100,10 +112,16 @@ test('panel keeps uncertainty separate from keeping a value, and asks permission
  assert.equal(get('run').disabled,true);
  assert.equal(doc.querySelector('#review input'),null);
  assert.ok(keep('field-cancer').checked);
+ const second=[...doc.querySelectorAll<HTMLDetailsElement>('#review .diff')].find(d=>d.textContent!.includes('Updated'))!;
+ second.querySelector('button')!.click();
+ assert.ok(keep('field-disease').checked);
+ assert.equal(doc.querySelectorAll('#review .diff').length,count);
+ assert.equal(get('run').disabled,true);
  assert.match(get('status').textContent!,/再照合/);
  await preflight();
  assert.equal(doc.querySelector('#review .erase'),null);
  assert.match(get('review').textContent!,/維持/);
+ assert.doesNotMatch(get('review').textContent!,/Updated/);
  doc.querySelector<HTMLInputElement>('#review input')!.click();
  assert.equal(get('run').disabled,false);
  keep('field-diseasej').click();

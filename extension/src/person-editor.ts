@@ -4,6 +4,7 @@ export function renderPerson(person: Entry[], prefix: string, onChange:()=>void)
   const box=node('section','','field');
   box.append(node('h3',prefix==='i'?'責任研究者の氏名':'問い合わせ担当者の氏名'));
   box.append(node('p','日本語は姓・名、英語は名・姓の順で候補を作ります。原文と照合し、必要に応じて直してください。','hint'));
+  box.append(node('p','ミドルネームなどの空欄は現在の値を維持します。「3 照合」の差分で消去を選べます。','hint'));
   const confirm=node('button',person.every(e=>e.resolved)?'氏名は確定済み':'この人物の氏名をまとめて確定');confirm.type='button';confirm.disabled=person.every(e=>e.resolved);
   for(const suffix of ['j','']) {
     const source=person.find(e=>e.field.name===`${prefix}_fname${suffix}`)!;
