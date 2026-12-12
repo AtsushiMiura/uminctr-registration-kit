@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, readdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {basename, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -26,12 +26,8 @@ for (const [path, meta] of Object.entries(lock.packages)) {
   notices.push(`\n${path} ${meta.version}\n${texts.join('\n')}`);
 }
 
-const packageDir = process.argv.includes('--zip') ? await newPackageDir() : null;
-async function newPackageDir() {
-  const parent = join(root, '../outputs/packages');
-  await mkdir(parent, {recursive: true});
-  return mkdtemp(join(parent, 'build-'));
-}
+const packageDir = join(root, '../dist');
+const archives = new Map();
 
 for (const production of [false, true]) {
   const environment = production ? '本番・登録前' : '練習環境';
@@ -69,12 +65,27 @@ for (const production of [false, true]) {
     if (!entry.isFile() || !files.has(entry.name)) throw new Error(`Unexpected file in ${outdir}. Move it elsewhere before building.`);
   }
   for (const [name, data] of files) await writeFile(join(outdir, name), data);
-  if (packageDir) {
+  if (process.argv.includes('--zip')) {
     const zip = new JSZip();
     for (const [name, data] of files) zip.file(name, data);
-    const filename = `umin-ctr-${production ? 'production-draft' : 'practice'}-${version}.zip`;
-    await writeFile(join(packageDir, filename), await zip.generateAsync({type: 'nodebuffer', compression: 'DEFLATE'}));
-    console.log(join(packageDir, filename));
+    const filename = production ? 'umin-ctr-production-draft.zip' : 'umin-ctr-practice.zip';
+    archives.set(filename, await zip.generateAsync({type: 'nodebuffer', compression: 'DEFLATE'}));
+  }
+}
+
+// Only replace the two distribution files after both builds have passed validation.
+if (archives.size) {
+  await mkdir(packageDir, {recursive: true});
+  const staging = await mkdtemp(join(packageDir, '.package-'));
+  try {
+    for (const [name, data] of archives) await writeFile(join(staging, name), data);
+    for (const name of archives.keys()) {
+      const destination = join(packageDir, name);
+      await rename(join(staging, name), destination);
+      console.log(destination);
+    }
+  } finally {
+    await rm(staging, {recursive: true, force: true});
   }
 }
 console.log(`Built ${pkg.name} ${pkg.version} (separate practice and production-draft builds).`);
