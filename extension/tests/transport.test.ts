@@ -16,18 +16,19 @@ test('malformed or unrelated URLs stop as outside scope',()=>{
   assert.throws(()=>assertUrl(url),/outside_scope/);
  }
 });
-test('Busy after navigation stops immediately without retrying the request or polling again',async()=>{
+test('Busy after navigation stops immediately without retrying the request or polling again',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout']});
  for(const action of ['open','confirm','save','menu']){
   const calls:string[]=[];
   class BusyTransport extends Transport {
    async request(name:string){calls.push(name);if(name==='read')throw new Stop('server_busy_page');return {ok:true};}
   }
   const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),650);
-  try {
-   await assert.rejects(new BusyTransport(1).navigate(action,{before:{documentId:'before'} as Page},controller.signal),/server_busy_page/);
-   assert.deepEqual(calls,[action,'read']);
-  } finally {clearTimeout(timer);}
+  const stopped=assert.rejects(new BusyTransport(1).navigate(action,{before:{documentId:'before'} as Page},controller.signal),/server_busy_page/);
+  await new Promise(resolve=>setImmediate(resolve));
+  t.mock.timers.tick(200);
+  await stopped;
+  assert.deepEqual(calls,[action,'read']);
  }
 });
 
