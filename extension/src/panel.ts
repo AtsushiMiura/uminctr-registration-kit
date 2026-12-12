@@ -69,7 +69,7 @@ let uminErrors:UminError[]=[];
 // Only the fields found blank in the last comparison, never an executable plan.
 let requiredGaps:Entry[]=[];
 const needsValue=(e:Entry)=>e.keep || blank(e.value);
-const stillBlank=()=>requiredGaps.filter(e=>needsValue(e) || (mode==='resume' && e.form==='basic'));
+const unresolvedRequiredFields=()=>requiredGaps.filter(e=>needsValue(e) || (mode==='resume' && e.form==='basic'));
 let operation:{form:string;step:Operation|'institution';field?:string}|undefined;
 let lastStage:SaveStage|undefined;
 function track(form:string,step:Operation|'institution'){operation={form,step};}
@@ -184,7 +184,7 @@ function pendingCount() {
   return reviewCount(entries.filter(e=>e.form==='basic'||selectedForms.includes(e.form)));
 }
 function filterNote(count:number) {
-  if(stillBlank().length && pendingOnly && !count){
+  if(unresolvedRequiredFields().length && pendingOnly && !count){
     $('filter-note').textContent='Wordの要確認はありません。上部の「事前照合」から必須欄を確認できます。';
     return;
   }
@@ -196,7 +196,7 @@ function filterNote(count:number) {
     count ? '表示を絞っても転記対象は変わりません。' : '要確認はありません。「すべて」で内容を見直せます。';
 }
 function showRequired() {
-  const missing=stillBlank();
+  const missing=unresolvedRequiredFields();
   const basicOnly=mode==='resume' && missing.some(e=>e.form==='basic');
   requiredChecklist($('required-check'),$('required-count'),missing,jumpTo,basicOnly);
   if(pendingCount())return;
@@ -207,6 +207,10 @@ function showRequired() {
   }
   progress(missing.length?`未入力の必須欄が${missing.length}件あります。補ってから再照合してください。`:
     '必須欄を編集しました。再照合して差分を確認してください。');
+}
+function focusRequired() {
+  showRequired();filterNote(pendingCount());
+  focusAt($('required-check').querySelector('h3')!);
 }
 function reviewStatus(invalidated=false) {
   const count=pendingCount();
@@ -624,11 +628,7 @@ async function preflight() { await job(async()=>{
         requiredGaps.push(entries.find(e=>e.form==='basic' && e.field.name===field.name)!);
       }
     }
-    if(requiredGaps.length){
-      showRequired();filterNote(pendingCount());
-      focusAt($('required-check').querySelector('h3')!);
-      return;
-    }
+    if(requiredGaps.length)return focusRequired();
     for(const field of inspected.basic.fields) {
       const source=entries.find(e=>e.form==='basic'&&e.field.name===field.name);
       if(!source?.resolved || !sameValue(source.value,field.value)){
@@ -726,11 +726,7 @@ async function preflight() { await job(async()=>{
   });
   review.append(recheck);
   $('next').textContent='差分へ';
-  if(requiredGaps.length){
-    showRequired();filterNote(pendingCount());
-    focusAt($('required-check').querySelector('h3')!);
-    return;
-  }
+  if(requiredGaps.length)return focusRequired();
   focusAt(heading);
   if(errors){progress(`${errors}件の問題があります。該当欄を確認してください。`);return;}
   filterNote(pendingCount());
