@@ -1,13 +1,15 @@
-import {correctionPlan,checkCorrection,type Correction} from './correction';
+import {captureErrors,recheckError,type UminError} from './umin-errors';
+import {errorItem,displayStop} from './error-view';
+import {correctionPatch,checkCorrection,type Correction} from './correction';
 import {parseConverted, forms} from './parser';
 import {suggestNames,reviewCount,reviewUnits} from './review';
 import {renderUnit,node,fieldLabel,validationMessages} from './editor';
 import {changesFor,draftPatch,renderChanges} from './changes';
 import type {Converted} from './docx';
 const MAX_FILE = 10 * 1024 * 1024;
-import {Stop, InputRejected, fail, formNames as names, type Entry, type Patch, type Target, type NewTarget} from './model';
+import {Stop, InputRejected, fail, formNames as names, type Entry, type Page, type Patch, type Target, type NewTarget} from './model';
 import {Transport} from './transport';
-import {inspectAll, runAll, inspectNew, createNew, type Baselines, type SaveStage} from './runner';
+import {inspectAll, runAll, inspectNew, createNew, type Baselines, type SaveStage, type Operation} from './runner';
 import {planPatch,sameValue} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
 import {BASE,ENVIRONMENT_LABEL,PRODUCTION,assertTarget,assertInput} from './policy';
 import {selectOtherInstitution,type InstitutionKind} from './institution';
@@ -61,6 +63,10 @@ let entries: Entry[] = [], transport: Transport | undefined, target: Target | Ne
 let baseline: Baselines = {}, patches: Record<string,Patch> = {}, busy = false, controller = new AbortController();
 let parseWorker: Worker | undefined;
 let correction:Correction|undefined;
+let uminErrors:UminError[]=[];
+let operation:{form:string;step:Operation|'institution'}|undefined;
+let lastStage:SaveStage|undefined;
+function track(form:string,step:Operation|'institution'){operation={form,step};}
 let pendingInstitutions: {target:Target;baseline:Baselines} | undefined;
 const steps=['start','edit','compare','save'];
 let pendingOnly=true;
@@ -105,13 +111,16 @@ function invalidate(rechecking=false) {
   if(!rechecking)erasures.clear();
   decisionsPending=false;
   const reviewed=!!$('review').childElementCount;
-  if(correction)$('input-errors').hidden=false;
+  for(const record of uminErrors)if(record.state==='reviewed')record.state='rejected';
   baseline={}; patches={}; $('review').replaceChildren();
   $<HTMLButtonElement>('run').disabled=true;
   return reviewed;
 }
 function updateButtons() {
   const loaded=entries.length>0;
+  $('check-counts').hidden=!loaded;
+  $<HTMLButtonElement>('word-count').disabled=busy;
+  if(!busy)showErrors();else $<HTMLButtonElement>('umin-count').disabled=true;
   for (const step of steps.slice(1)) $(step).hidden=!loaded;
   for (const button of document.querySelectorAll<HTMLButtonElement>('nav button')) {
     button.disabled=busy || (button.dataset.step!=='start' && !loaded);
@@ -145,8 +154,8 @@ function pendingCount() {
   return reviewCount(entries.filter(e=>e.form==='basic'||selectedForms.includes(e.form)));
 }
 function filterNote(count:number) {
-  if(correction && pendingOnly && !count) {
-    $('filter-note').textContent=$('review').childElementCount?'照合結果を「3 照合」で確認してください。':'UMINの指摘は上の「パネルの該当欄へ」から修正できます。';
+  if(activeErrors().length && pendingOnly && !count) {
+    $('filter-note').textContent='Wordの要確認はありません。UMINの指摘は上部の「UMIN 入力エラー」から確認できます。';
     return;
   }
   $('filter-note').textContent=!pendingOnly ? 'すべての転記対象と照合用の基本情報を表示しています。' :
@@ -154,11 +163,15 @@ function filterNote(count:number) {
 }
 function reviewStatus(invalidated=false) {
   const count=pendingCount();
-  $('pending').textContent=(correction?'原稿の':'')+`要確認のみ（${count}）`;
+  $('pending').textContent='Wordの要確認（'+count+'）';
+  $('word-count').textContent='Word 要確認 '+count+'件';
   filterNote(count);
   $('next').textContent=!selectedForms.length?'対象を選ぶ':count?'次の要確認':correction?'修正を再照合':'照合へ';
-  const note=!selectedForms.length ? messages.no_forms : count ? `要確認 ${count}件を確定してください。` : correction?'パネルで修正後、この画面のまま再照合してください。':'要確認 0件。事前照合へ進めます。';
-  progress(invalidated?'内容が変わったため、再照合が必要です。'+note:note);
+  const note=!selectedForms.length ? messages.no_forms : count ? `Wordの要確認 ${count}件を確定してください。` :
+    correction?'パネルで修正後、この画面のまま再照合してください。':
+    activeErrors().length?'Wordの要確認 0件。UMINの指摘を確認し、事前照合してください。':'Wordの要確認 0件。事前照合へ進めます。';
+  showErrors();
+  progress((invalidated?'内容が変わったため、再照合が必要です。':'')+note);
 }
 function filterFields(only:boolean) {
   pendingOnly=only;
@@ -188,37 +201,66 @@ function jumpTo(name:string) {
   if (control.closest('#institutions')) {visit('compare');focusAt(control);return;}
   filterFields(false);
   const box=control.closest<HTMLElement>('.field')!;
-  showField(box.querySelector<HTMLElement>('input:enabled,textarea:enabled,select:enabled,button:enabled')!);
+  showField(control.matches('input:enabled,textarea:enabled,select:enabled')?control:box.querySelector<HTMLElement>('input:enabled,textarea:enabled,select:enabled,button:enabled')!);
 }
-function showInputErrors(error:InputRejected) {
-  const box=$('input-errors'), problems=error.page.inputErrors!;
-  const heading=node('h3',names[error.form]+'の入力エラー '+problems.length+'件');
-  heading.tabIndex=-1;
-  box.replaceChildren(heading,node('p','このフォームは未保存です。「フォームの選択」で戻ると入力が破棄されます。'));
-  box.append(node('p','UMINの画面はそのままで、パネルの該当欄を修正してください。修正したフォームだけを再照合します。'));
-  for(const problem of problems) {
-    const edit=node('button','パネルの該当欄へ');
-    edit.onclick=()=>jumpTo(problem.name);
-    const locate=node('button','UMINの該当欄を見る');
-    locate.onclick=async()=>{
+function activeErrors() {
+  return mode==='new'?uminErrors.filter(r=>r.form==='basic'):uminErrors;
+}
+
+function showErrors() {
+  const box=$('input-errors'), records=activeErrors();
+  const count=$<HTMLButtonElement>('umin-count');
+  count.textContent='UMIN 入力エラー '+records.length+'件';
+  count.disabled=busy || !records.length;
+  count.classList.toggle('has-errors',!!records.length);
+  box.replaceChildren();box.hidden=!records.length;
+  for(const field of document.querySelectorAll<HTMLElement>('[data-umin-error]')){
+    delete field.dataset.uminError;field.querySelector('.umin-note')?.remove();
+  }
+  if(!records.length)return;
+  const heading=node('h3','UMINの入力エラー '+records.length+'件');
+  heading.tabIndex=-1;box.append(heading);
+  if(correction){
+    box.append(node('p','保存前に停止しました。パネルで修正してください。「フォームの選択」で戻ると未保存の入力が破棄されます。','issue'));
+  }else{
+    box.append(node('p','前回の指摘が残っています。該当フォームを選び、修正後に保存内容を再照合してください。','hint'));
+  }
+  for(const record of records){
+    const {form,issue}=record;
+    const field=$('field-'+issue.name)?.closest<HTMLElement>('.field');
+    if(field && !field.dataset.uminError){
+      field.dataset.uminError='true';
+      field.querySelector('.field-head')!.after(node('p','UMINの指摘　'+validationMessages[issue.code],'issue umin-note'));
+    }
+    const live=correction?.error;
+    const locate=live?.form===form && live.page.inputErrors?.some(i=>i.name===issue.name) ? async()=>{
       if(busy || !transport || !target)return;
       try {
-        await transport.request('focus-error',{before:error.page,target,form:error.form,name:problem.name});
-      } catch {progress('UMINの該当欄を表示できません。開いている画面を確認してください。');}
-    };
-    box.append(node('p',validationText(error.form,problem)),edit,locate);
+        await transport.request('focus-error',{before:live.page,target,form,name:issue.name});
+      } catch {progress('入力画面が変わった場合は、パネルの該当欄で確認してください。');}
+    }:undefined;
+    const item=errorItem(record,entries,()=>jumpTo(issue.name),locate);
+    if(!$('field-'+issue.name) || (correction && correction.error.form!==form)){
+      item.querySelector('button')!.replaceWith(node('p',correction?'現在のフォームを修正後に選択できます。':'「今回の転記対象」で'+names[form]+'を選んでください。','hint'));
+    }
+    box.append(item);
   }
-  const recheck=node('button','修正内容を再照合（保存しません）','primary');
-  recheck.onclick=preflight;box.append(recheck);
-  box.append(node('p',mode==='new'
-    ? '科学的試験名を変更する場合はUMINで基本情報を修正し、手動で保存を完了してください。同じタブでフォーム選択画面を開いて再照合すると、途中再開に切り替わります。'
-    : 'UMIN側で直接修正した場合は、個別に保存完了を確認してから同じ下書きのフォーム選択画面で再照合してください。'));
-  box.hidden=false;
-  $<HTMLDetailsElement>('recovery').open=false;
-  visit('edit',false);focusAt(heading);
-  progress(heading.textContent+'。保存前に停止しました。');
-  $('status').classList.add('status-error');
+  if(correction){
+    const recheck=node('button','修正内容を再照合（保存しません）','primary');
+    recheck.onclick=preflight;
+    box.append(recheck,node('p',mode==='new'
+      ? '科学的試験名を変更する場合はUMINで基本情報を手動保存し、同じタブのフォーム選択画面で再照合してください。'
+      : 'UMINで直接修正した場合は、個別保存を確認してから同じ下書きのフォーム選択画面で再照合してください。','hint'));
+  }
 }
+$('umin-count').onclick=()=>{
+  visit('edit',false);
+  focusAt($('input-errors').querySelector('h3')!);
+};
+$('word-count').onclick=()=>{
+  filterFields(true);visit('edit',false);
+  if(pendingCount())nextPending();else focusAt($('pending'));
+};
 function nextPending() {
   filterFields(pendingOnly);
   const fields=[...document.querySelectorAll<HTMLElement>('#editor [data-pending]')];
@@ -245,7 +287,7 @@ function render(invalidated=false) {
   for(const form of mode==='resume'&&!correction?['basic',...selectedForms]:selectedForms) {
     const group=node('details');
     const relevant=entries.filter(e=>e.form===form&&!e.field.readOnly);
-    const heading=()=>`${names[form]}${mode==='resume'&&form==='basic'?'（照合のみ）':''}　要確認 ${reviewCount(relevant)}件`;
+    const heading=()=>`${names[form]}${mode==='resume'&&form==='basic'?'（照合のみ）':''}　Word要確認 ${reviewCount(relevant)}件`;
     const summary=node('summary',heading());group.append(summary);
     for(const unit of reviewUnits(relevant)) {
       const field=renderUnit(unit,()=>{
@@ -278,7 +320,43 @@ async function parseFile(file: File): Promise<Converted> {
   });
 }
 const stageText={editing:'入力中',saving:'保存を照合中',saved:'保存確認済み',unchanged:'変更なし'};
+function resetErrors(){
+  uminErrors=[];
+  $('stop-context').hidden=true;$('stop-context').replaceChildren();
+}
+
+function recordStop(reason:unknown){
+  if(!operation)return;
+  const {form,step}=operation;
+  const context=$('stop-context');
+  if(!form && !context.hidden)return;
+  const status=step==='save'?'保存結果不明。再送せず保存状態を確認してください。':
+    lastStage==='saved'?'保存確認済み':lastStage==='unchanged'?'変更なし':'保存前に停止';
+  if(step==='save')for(const record of uminErrors)if(record.form===form)record.state='unknown';
+  displayStop(context,form,step,errorText(reason),status);
+  context.dataset.form=form;
+}
+
+function reconcile(form:string,saved:Page,patch:Patch,canResolve:boolean){
+  const unresolved=[];
+  for(const record of uminErrors.filter(r=>r.form===form)){
+    const result=recheckError(record,saved,patch);
+    if(result==='saved' && canResolve){
+      uminErrors=uminErrors.filter(r=>r!==record);
+    }else if(result==='rejected'){
+      unresolved.push(record.issue);
+    }else if(record.state!=='unknown'){
+      record.state='reviewed';
+    }
+  }
+  return unresolved;
+}
 function showStage(form:string,stage:SaveStage) {
+  lastStage=stage;
+  if(stage==='saved'||stage==='unchanged'){
+    uminErrors=uminErrors.filter(r=>r.form!==form);
+    if($('stop-context').dataset.form===form)$('stop-context').hidden=true;
+  }
   const row=$('result-'+form);
   row.classList.remove('status-error');
   row.dataset.stage=stage;
@@ -299,6 +377,8 @@ function startRun() {
 }
 async function job(action:()=>Promise<void>) {
   if (busy) return;
+  operation=undefined;lastStage=undefined;
+  let focusErrors=false;
   busy=true; controller=new AbortController(); updateButtons();
   try {await action();}
   catch(error) {
@@ -310,31 +390,41 @@ async function job(action:()=>Promise<void>) {
       row.className='status-error'; delete row.dataset.stage;
     }
     if(reason instanceof InputRejected && correction){
+      $('stop-context').hidden=true;
+      const rejected=captureErrors(reason);
+      uminErrors=uminErrors.filter(r=>r.form!==reason.form || !rejected.some(n=>n.issue.name===r.issue.name)).concat(rejected);
       setStage([reason.form]);
-      showInputErrors(reason);
+      focusErrors=true;
+      progress(names[reason.form]+'のUMIN入力エラー '+rejected.length+'件。保存前に停止しました。');
+      $('status').classList.add('status-error');
     }
     if(correction && reason instanceof Stop && ['stale_page','verification_failed','wrong_trial_or_final'].includes(reason.code)){
       progress('再照合できません。修正中のUMIN画面と対象を確認してください。画面の移動や再送信は行いません。');
-      focusAt($('input-errors').querySelector('h3')!);
+      focusErrors=true;
     }
+    if(!(reason instanceof InputRejected) && !controller.signal.aborted)recordStop(reason);
     if (!correction && entries.length && (!(reason instanceof Stop) || ['server_busy_page','connection_lost','timeout_no_retry','wrong_phase','new_attempted','start_at_menu','outside_scope','stale_page'].includes(reason.code))) {
       $<HTMLDetailsElement>('recovery').open=true;
       visit('save',false);
-      focusAt($('outcome').hidden ? $('recovery').querySelector('summary')! : $('outcome').querySelector('h3')!);
+      focusAt(!$('stop-context').hidden ? $('stop-context').querySelector('h3')! :
+        $('outcome').hidden ? $('recovery').querySelector('summary')! : $('outcome').querySelector('h3')!);
     }
     if (reason instanceof Stop && reason.code==='unresolved') {
       $('next').textContent='次の要確認';nextPending();
     }
     if (reason instanceof Stop && reason.code==='missing_title')jumpTo('titlesj');
   }
-  finally {busy=false;updateButtons();}
+  finally {
+    busy=false;updateButtons();
+    if(focusErrors){visit('edit',false);focusAt($('input-errors').querySelector('h3')!);}
+  }
 }
 $<HTMLInputElement>('file').onchange=()=>{
   const file=$<HTMLInputElement>('file').files?.[0];
   if(!file)return;
   void job(async()=>{
     transport?.disconnect(); transport=undefined; target=undefined; pendingInstitutions=undefined;
-    $('input-errors').replaceChildren();$('input-errors').hidden=true;
+    resetErrors();
     entries=[];correction=undefined;resumeTarget=undefined;
     resumeForms=forms.filter(id=>id!=='basic');
     setStage();
@@ -379,6 +469,7 @@ async function preflight() { await job(async()=>{
   }
   if(correction) {
     if(!target || target.tabId!==transport.tabId)fail('wrong_trial_or_final');
+    track(correction.error.form,'inspect');
     const page=await transport.read();
     controller.signal.throwIfAborted();
     if(mode==='new' && page.phase==='menu' && page.identity.receipt){
@@ -388,7 +479,6 @@ async function preflight() { await job(async()=>{
       assertTarget(page,bound);
       target=resumeTarget=bound;
       correction=undefined;
-      $('input-errors').replaceChildren();$('input-errors').hidden=true;
       archiveOutcome();mode='resume';$<HTMLSelectElement>('mode').value='resume';
       setStage();visit('edit');
       progress('途中再開に切り替えました。対象を確認し、保存済みの基本情報と原稿を事前照合してください。');
@@ -397,11 +487,10 @@ async function preflight() { await job(async()=>{
     if(target.scientificTitle!==title.value)fail(mode==='new'?'new_title_changed':'wrong_trial_or_final');
     if(mode==='resume' && page.phase==='menu'){
       assertTarget(page,target);
-      const remaining=correction.remaining;
+      const remaining=[correction.error.form,...correction.remaining];
       correction=undefined;
-      $('input-errors').replaceChildren();$('input-errors').hidden=true;
-      setStage(remaining);visit('edit');
-      progress('手動での保存結果を確認してください。未処理のフォームを選択しています。必要な対象を選び直し、事前照合してください。');
+      archiveOutcome();setStage(remaining);visit('edit');
+      progress('フォーム選択画面を確認しました。指摘された項目を確認し、事前照合で保存済みの値と比較してください。');
       return;
     }
     checkCorrection(correction,page,target);
@@ -415,8 +504,9 @@ async function preflight() { await job(async()=>{
       }
     }
     target={newBasic:true,tabId:transport.tabId,scientificTitle:title.value};
-    baseline={basic:await inspectNew(transport,target,controller.signal)};
+    baseline={basic:await inspectNew(transport,target,controller.signal,track)};
   } else {
+    track(pendingInstitutions?'management':'','inspect');
     const page=await transport.read();
     controller.signal.throwIfAborted();
     let inspected:Baselines;
@@ -438,10 +528,11 @@ async function preflight() { await job(async()=>{
       if(page.phase!=='menu' || !page.identity.receipt)fail('start_at_menu');
       if(target && ('newBasic' in target || target.receipt!==page.identity.receipt || target.scientificTitle!==title.value))fail('wrong_trial_or_final');
       target={tabId:transport.tabId,receipt:page.identity.receipt,scientificTitle:title.value};
-      inspected=await inspectAll(transport,target,['basic',...selectedForms],controller.signal,progress,true);
+      inspected=await inspectAll(transport,target,['basic',...selectedForms],controller.signal,progress,true,track);
       if(inspected.management)pendingInstitutions={target,baseline:{...inspected}};
     }
     // Existing basic information is inspected, never overwritten during resume.
+    track('basic','inspect');
     for(const field of inspected.basic.fields) {
       const source=entries.find(e=>e.form==='basic'&&e.field.name===field.name);
       if(!source?.resolved || !sameValue(source.value,field.value)){
@@ -449,7 +540,9 @@ async function preflight() { await job(async()=>{
         fail('basic_mismatch');
       }
     }
+    reconcile('basic',inspected.basic,{},true);
     if(inspected.management){
+      track('management','institution');
       for(const [name,kind] of [['sponsor_nm','sponsors'],['fund_nm','funds']] as const){
         if($<HTMLSelectElement>('field-'+name).value!=='other')continue;
         progress('管理情報等：機関の「その他」を選択・照合中');
@@ -469,10 +562,10 @@ async function preflight() { await job(async()=>{
   for (const form of selectedForms) {
     const saved=correction?.saved ?? (form==='management'?pendingInstitutions?.baseline.management:undefined);
     const {patch,choices}=draftPatch(entries.filter(e=>e.form===form),saved??baseline[form],erasures);
-    const repair=correction && correctionPlan(correction,patch);
-    patches[form]=repair?.patch ?? patch;
+    patches[form]=correction ? correctionPatch(correction,patch) : patch;
     const plan=planPatch(baseline[form],form,patches[form]);
-    for (const issue of [...plan.issues,...(repair?.unresolved??[])]) {
+    const rejected=reconcile(form,saved??baseline[form],patch,!correction && !plan.issues.length);
+    for (const issue of [...plan.issues,...rejected]) {
       errors++;
       review.append(node('p',validationText(form,issue),'issue'));
       if ('name' in issue && typeof issue.name==='string') {
@@ -518,7 +611,7 @@ async function preflight() { await job(async()=>{
   $('next').textContent='差分へ';
   focusAt(heading);
   if(errors){progress(`${errors}件の問題があります。該当欄を確認してください。`);return;}
-  if(correction){$('input-errors').hidden=true;filterNote(pendingCount());}
+  filterNote(pendingCount());
   const label=node('label'), approved=node('input');approved.type='checkbox';
   const scope=erased?`変更${changed}件（消去${erased}件を含む）`:`変更${changed}件`;
   label.append(approved,document.createTextNode(`対象試験と${scope}を確認しました`));review.append(label);
@@ -536,7 +629,6 @@ $('run').onclick=()=>void job(async()=>{
   $('run').setAttribute('disabled','');
   // A reviewed date can expire between approval and execution.
   if(pendingCount()){render();fail('unresolved');}
-  $('input-errors').hidden=true;$('input-errors').replaceChildren();
   startRun();$('next').textContent='照合へ';
   erasures.clear();
   const retry=correction;
@@ -547,17 +639,18 @@ $('run').onclick=()=>void job(async()=>{
   try {
     if(mode==='new') {
       if((newAttempted && !retry) || !('newBasic' in target))fail('new_attempted');
+      if(!retry)resetErrors();
       newAttempted=true; // Consume even if navigation/save outcome is ambiguous.
       resumeTarget=undefined;pendingInstitutions=undefined;
       progress('基本情報を新規保存し、受付番号を確認しています…');
-      target=await createNew(transport,target,before.basic,patch.basic,controller.signal,showStage);
+      target=await createNew(transport,target,before.basic,patch.basic,controller.signal,showStage,track);
       resumeTarget=target;
       archiveOutcome();
       mode='resume'; $<HTMLSelectElement>('mode').value='resume'; setStage();visit('edit');
       progress(`基本情報を保存しました（${target.receipt}）。同じ原稿の目的以降を確認し、事前照合してください。`);
     } else {
       if('newBasic' in target)fail('preflight_required');
-      await runAll(transport,target,before,patch,controller.signal,progress,savedOpenForm,showStage);
+      await runAll(transport,target,before,patch,controller.signal,progress,savedOpenForm,showStage,track);
       if(retry){
         setStage(retry.remaining);
         visit(retry.remaining.length?'compare':'save');

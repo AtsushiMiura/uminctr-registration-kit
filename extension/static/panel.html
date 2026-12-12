@@ -18,6 +18,10 @@
       <button data-step="compare" disabled>3 照合</button>
       <button data-step="save" disabled>4 保存</button>
     </nav>
+    <div id="check-counts" hidden>
+      <button id="word-count" aria-controls="editor"></button>
+      <button id="umin-count" aria-controls="input-errors"></button>
+    </div>
   </header>
   <main>
     <section id="start" class="step">
@@ -48,7 +52,7 @@
 
     <section id="edit" class="step" hidden>
       <h2 tabindex="-1">転記する内容を確認</h2>
-      <div id="input-errors" class="issue" role="alert" hidden></div>
+      <div id="input-errors" role="region" aria-label="UMINの入力エラー" hidden></div>
       <fieldset id="form-scope"></fieldset>
       <p class="hint" id="scope-note"></p>
       <div class="filters" role="group" aria-label="項目の表示">
@@ -82,6 +86,7 @@
 
     <section id="save" class="step" hidden>
       <h2 tabindex="-1">下書きに保存</h2>
+      <div id="stop-context" class="issue" role="alert" hidden></div>
       <p>フォームごとに保存結果を照合し、フォーム選択画面で停止します。最終確認・正式登録は行いません。</p>
       <button id="run" class="primary" disabled>一括入力</button>
       <p class="hint">停止しても保存済みの内容は残ります。結果が不明なときは自動再送しません。</p>

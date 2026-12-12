@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readDom} from '../../skills/fill-umin-registration-draft/scripts/umin_forms.mjs';
-import {correctionPlan} from '../src/correction';
+import {captureErrors,recheckError} from '../src/umin-errors';
 import {InputRejected,type Page} from '../src/model';
 import {dom,input} from './helpers';
 
@@ -21,8 +21,29 @@ test('an inline UMIN rejection preserves the input page and identifies the corre
   assert.equal(page.fields.length,4);
   assert.deepEqual(page.inputErrors,[
     {name:'discldt_yyyy',code:'past_disclosure_date'},
-    {name:'i_zip',code:'invalid_input'},
+    {name:'i_zip',code:'missing_input'},
   ]);
+  window.close();
+});
+
+test('selection and invalid value errors retain their distinct reasons after navigating away',()=>{
+  const {window}=dom();
+  window.document.body.innerHTML=`
+    <h2>項目</h2>
+    <div><h3>選択欄</h3><font color="red">選択されていません。</font><p><select name="choice"></select></p></div>
+    <div><h3>数値欄</h3><font color="red">入力された値が不正です。</font><p><input name="amount" value="-1"></p></div>`;
+  const page={...input(),...readDom()} as Page;
+  const [selection,invalid]=captureErrors(new InputRejected('basic',page));
+  assert.equal(selection.issue.code,'missing_selection');
+  assert.equal(invalid.issue.code,'invalid_value');
+  const saved=structuredClone(page);
+  delete saved.inputErrors;
+  assert.equal(recheckError(invalid,saved,{}),'rejected','the absence of a notice is insufficient');
+  assert.equal(recheckError(invalid,saved,{amount:'2'}),'reviewed');
+  saved.fields.find(f=>f.name==='amount')!.value='2';
+  assert.equal(recheckError(invalid,saved,{amount:'2'}),'saved');
+  assert.equal(recheckError(invalid,saved,{amount:'-1'}),'rejected');
+  assert.equal(recheckError(selection,saved,{}),'rejected');
   window.close();
 });
 
@@ -47,14 +68,15 @@ test('a shared rejection points to the sole empty language, or accepts edits und
       <div><h3>略称</h3><p><input name="titlebj"></p></div>
       <h2>別の区分</h2><div><h3>一般向け試験名</h3><p><input name="other"></p></div>`;
     const page={...input(),...readDom()} as Page;
-    return {error:new InputRejected('basic',page),saved:page,remaining:[]};
+    const [record]=captureErrors(new InputRejected('basic',page));
+    return {record,page};
   };
   const missing=check('入力されていません。','');
-  assert.deepEqual(missing.error.page.inputErrors,[{name:'title',code:'invalid_input'}]);
-  assert.equal(correctionPlan(missing,{titlej:'変更'}).unresolved.length,1);
-  assert.equal(correctionPlan(missing,{title:'Sample'}).unresolved.length,0);
+  assert.deepEqual(missing.page.inputErrors,[{name:'title',code:'missing_input'}]);
+  assert.equal(recheckError(missing.record,missing.page,{titlej:'変更'}),'rejected');
+  assert.equal(recheckError(missing.record,missing.page,{title:'Sample'}),'reviewed');
   const generic=check('入力内容に誤りがあります。','Example');
-  assert.equal(correctionPlan(generic,{title:'Sample'}).unresolved.length,0);
-  assert.equal(correctionPlan(generic,{titlebj:'別見出し',other:'別区分'}).unresolved.length,1);
+  assert.equal(recheckError(generic.record,generic.page,{title:'Sample'}),'reviewed');
+  assert.equal(recheckError(generic.record,generic.page,{titlebj:'別見出し',other:'別区分'}),'rejected');
   window.close();
 });

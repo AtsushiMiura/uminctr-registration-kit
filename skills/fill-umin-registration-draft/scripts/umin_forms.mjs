@@ -60,8 +60,11 @@ export function readDom() {
       // when the notice and the current values identify it unambiguously.
       const missing = ['入力されていません。','選択されていません。'].includes(message)
         ? fields.slice(-seen.size).filter(f => Array.isArray(f.value) ? !f.value.length : !clean(f.value)) : [];
-      if (missing.length === 1) inputErrors.push({name:missing[0].name, code:'invalid_input'});
-      else inputErrors.push({name, code:'invalid_input', ...(seen.size > 1 ? {sectionGroup:true} : {})});
+      const code = message === '入力されていません。' ? 'missing_input' :
+        message === '選択されていません。' ? 'missing_selection' :
+        message === '入力された値が不正です。' ? 'invalid_value' : 'invalid_input';
+      if (missing.length === 1) inputErrors.push({name:missing[0].name, code});
+      else inputErrors.push({name, code, ...(seen.size > 1 ? {sectionGroup:true} : {})});
     }
   }
   const heading = clean(document.querySelector('h1')?.textContent);
