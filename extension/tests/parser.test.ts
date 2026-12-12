@@ -35,6 +35,12 @@ test('does not divide names or invent dates; empty template date is empty',async
  assert.equal(entries.find(e=>e.field.name==='prtdt_mm')!.value,'11');
  assert.equal(entries.find(e=>e.field.name==='ethics_dt_mm')!.resolved,false);
 });
+test('requires both language headers in order, including later tables',async()=>{
+ await assert.rejects(parse({'0:0:1':p('英語(English)'),'0:0:2':p('日本語(Japanese)')}),/template_changed/);
+ await assert.rejects(parse({'8:0:2':p('')}),/template_changed/);
+ const entries=await parse({'8:0:1':p('日本語 （Japanese）'), '8:1:2':p('Fictional name')});
+ assert.equal(entries.find(e=>e.field.name==='i_fname')!.source,'Fictional name');
+});
 test('rejects changed headers, unmapped populated rows and revisions',async()=>{
  await assert.rejects(parse({'0:1:0':p('別の項目')}),/template_changed/);
  await assert.rejects(parse({'20:3:1':p('2026年11月17日')}),/unmapped_content/);
