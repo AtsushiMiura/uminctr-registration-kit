@@ -16,6 +16,18 @@ test('deterministic template mapping preserves text and marks exact choices',asy
  assert.equal(entries.find(e=>e.field.name==='i_fnamej')!.resolved,false);
  assert.equal(entries.find(e=>e.field.name==='i_zip')!.resolved,false);
 });
+test('fixed Word coordinates distinguish sponsors, funders and a full date',async()=>{
+ const entries=await parse({
+  '11:1:1':p('架空実施機関'),'11:1:2':p('Sample sponsor'),
+  '12:1:1':p('架空助成機関'),'12:1:2':p('Sample funder'),'18:1:1':p('2028年2月9日')
+ });
+ for(const [name,expected] of Object.entries({
+  sponsorj:'架空実施機関', sponsor:'Sample sponsor', fundj:'架空助成機関', fund:'Sample funder',
+  discldt_yyyy:'2028', discldt_mm:'02', discldt_dd:'09'
+ }))assert.equal(entries.find(e=>e.field.name===name)?.value,expected,name);
+ assert.equal(entries.find(e=>e.field.name==='sponsor_nm')?.source,'架空実施機関');
+ assert.equal(entries.find(e=>e.field.name==='fund_nm')?.source,'架空助成機関');
+});
 test('unmarked, partial and conflicting selections need human confirmation',async()=>{
  const entries=await parse({'1:3:1':mark('悪性腫瘍/Malignancy')+mark('悪性腫瘍以外/Others'),'0:5:1':mark('日')});
  for(const name of ['cancer','region','genomeYN'])assert.equal(entries.find(e=>e.field.name===name)!.resolved,false);

@@ -57,6 +57,8 @@ npm --prefix extension run check
 
 出力は練習用 `extension/dist/` と本番の登録前下書き用 `extension/dist-production/` です。Chromeの `chrome://extensions` でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」から使用する方のフォルダーを指定します。名前とパネル上部に環境を表示します。本番用は「UMIN-CTR 転記補助（本番・登録前）」です。環境を誤らないよう使用する方だけを有効にしてください。業務端末では管理方針に従ってください。この導入方法は一括配布の仕組みとは別です。
 
+`npm --prefix extension run package` は両環境をビルドし、毎回 `outputs/packages/` の新しいディレクトリにZIPを2本作ります。版は `package.json` から取得します。環境名、権限、内容を検査し、マニフェスト、パネルのHTMLとCSS、JS 4本、ライセンス2本の計9ファイルに限定します。出力先に予定外のファイルがあると停止します。内容を確認して別の場所に移してから再実行してください。
+
 配布物にはビルド済みコード・UI・本ツールと第三者のライセンスを含めます。原稿・画面画像・受付番号・入力値は含めません。`templates/`のDOCXも配布物には含めず、公開対象のWordは既存の未記入DOCだけです。
 
 ## 使い方
@@ -99,10 +101,10 @@ Busy・通信エラー後は少し時間を置き、使用中の環境の案内�
 テストはコード内で架空DOCX・フォームを生成し、解析、選択競合、マクロ拒否、対象違い、画面変更、差分変更、確認画面の改行欠落、応答不明時の再送禁止を確認します。実資料はテストに使用しません。
 
 ```sh
-npm --prefix extension run check
-node --test skills/fill-umin-registration-draft/scripts/test_umin_forms.mjs
-python3 -m unittest discover -s skills/fill-umin-registration-draft/scripts -p 'test_extract_umin_docx.py'
+npm --prefix extension run check:all
 ```
+
+`check:all` は拡張の型検査・テスト・両環境のビルドに続けて、スキルのNode.jsテストとPythonテスト（`python3`）を実行します。共用処理の変更時は両方を確認してください。ポップアップのタイムアウトと混雑時の停止はテスト用の時計で検証します。
 
 ローカルのHTTPプレビューでは原稿読込と編集画面だけ確認できます。タブへの転記はChrome拡張として導入して確認する必要があります。
 
