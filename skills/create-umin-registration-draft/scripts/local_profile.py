@@ -101,13 +101,14 @@ def annotate(document, profile, entries):
     if note := profile.get("note"):
         [anchor] = [p for p in document.paragraphs if p.text == note["before"]]
         anchor.insert_paragraph_before(note["text"])
+    author = (profile.get("comment_author") or "").strip()
     for comment in profile["comments"]:
         t, r, c = comment["cell"]
         cell = document.tables[t].cell(r, c)
         if not "".join(cell.text.split()).startswith("".join(comment["label"].split())):
             raise ValueError(f"Check comment anchor at {t}/{r}/{c}")
         runs = [run for p in cell.paragraphs for run in p.runs if run.text.strip()]
-        document.add_comment(runs, text=comment["text"], author="事務局", initials="")
+        document.add_comment(runs, text=comment["text"], author=author, initials="")
 
 
 def read_tables(source):
