@@ -13,6 +13,30 @@ $create-umin-registration-draft
 
 不明点や矛盾は別紙で確認し、Wordを修正・確定してください。原稿作成だけではUMINにアクセスしません。
 
+### ローカル設定（任意）
+
+新規原稿で繰り返し使う項目は、リポジトリの外にある `~/.config/umin-ctr/profile.yaml` に保存できます。設定を使う場合は PyYAML と python-docx 1.2 以上を用意します。次は架空の例です。必要な項目だけを記載してください。
+
+```yaml
+fixed:
+  w_orgj: {cell: [9, 2, 1], label: "組織名", value: "架空研究所"}
+options:
+  region:
+    cell: [0, 5, 1]
+    label: "試験実施地域"
+    choices: ["日本/Japan"]
+    catalog: ["01", "日本/Japan"]
+members:
+  staff1: {ja: "例示 太郎", en: "Taro Example"}
+defaults: {inquiry: staff1}
+comments:
+  - {cell: [0, 1, 0], label: "一般向け試験名", text: "表記をご確認ください。"}
+```
+
+- `cell` は[原稿作成ガイド](skills/create-umin-registration-draft/references/drafting-guide.md)と同じく、表・行・セルを0から数えます。`choices` はWordの表記を1件、`catalog` は[フォーム定義](skills/fill-umin-registration-draft/references/form-catalog.json)のコードと表示名を指定します。
+- 原稿作成時は書き込みコマンドの末尾に `--profile` を付けます。`--inquiry` と `--sender` で今回の氏名候補を指定できます。設定ファイルや生成物は共有しないでください。
+- 受領済みの原稿は `python3 skills/create-umin-registration-draft/scripts/local_profile.py --compare 原稿.docx` で照合できます。`review` に表示された項目をWordで確認してください。原稿は変更されません。
+
 ## 確定したWordを転記する
 
 [転記スキル](skills/fill-umin-registration-draft/SKILL.md) は確定したWordを原本として各フォームに入力・照合・保存します。再翻訳や計画書からの上書きは行いません。フォーム一覧の「入力内容確認」の前で止めます。
