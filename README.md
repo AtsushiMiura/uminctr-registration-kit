@@ -29,12 +29,14 @@ options:
 members:
   staff1: {ja: "例示 太郎", en: "Taro Example"}
 defaults: {inquiry: staff1}
+comment_author: "Example"
 comments:
   - {cell: [0, 1, 0], label: "一般向け試験名", text: "表記をご確認ください。"}
 ```
 
 - `cell` は[原稿作成ガイド](skills/create-umin-registration-draft/references/drafting-guide.md)と同じく、表・行・セルを0から数えます。`choices` はWordの表記を1件、`catalog` は[フォーム定義](skills/fill-umin-registration-draft/references/form-catalog.json)のコードと表示名を指定します。
 - 原稿作成時は書き込みコマンドの末尾に `--profile` を付けます。`--inquiry` と `--sender` で今回の氏名候補を指定できます。設定ファイルや生成物は共有しないでください。
+- `comment_author` は全コメント共通の投稿者名です。省略すると投稿者名は空欄になります。
 - 受領済みの原稿は `python3 skills/create-umin-registration-draft/scripts/local_profile.py --compare 原稿.docx` で照合できます。`review` に表示された項目をWordで確認してください。原稿は変更されません。
 
 ## 確定したWordを転記する

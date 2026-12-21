@@ -29,6 +29,7 @@ options:
 members:
   example_key: {ja: "例示 太郎", en: "Taro Example"}
 defaults: {sender: example_key}
+comment_author: "Example"
 comments:
   - {cell: [0, 1, 0], label: "一般向け試験名", text: "架空の注記"}
 """, encoding="utf-8")
@@ -47,7 +48,8 @@ comments:
         annotate(doc, self.profile, entries)
         fill(doc, entries[:-2])
         doc.save(self.source)
-        self.assertEqual([c.text for c in Document(self.source).comments], ["架空の注記"])
+        comments = list(Document(self.source).comments)
+        self.assertEqual([(c.text, c.author) for c in comments], [("架空の注記", "Example")])
         self.assertEqual(compare(self.profile, self.source), [])
         with self.assertRaises(ValueError):
             check_template(self.profile, self.source)
@@ -62,6 +64,15 @@ comments:
         self.assertEqual(self.source.read_bytes(), before)
         self.assertEqual(json.loads(output)["review"], ["titlej", "region"])
         self.assertNotIn(b"example_key", output)
+
+    def test_unset_author_keeps_comment_without_attribution(self):
+        del self.profile["comment_author"]
+        doc = Document()
+        doc.add_table(rows=2, cols=1).cell(1, 0).text = "一般向け試験名"
+        annotate(doc, self.profile, [])
+        doc.save(self.source)
+        comments = list(Document(self.source).comments)
+        self.assertEqual([(c.text, c.author) for c in comments], [("架空の注記", "")])
 
     def test_conflicts(self):
         for cell in ([0, 1, 1], [0, 2, 2]):
