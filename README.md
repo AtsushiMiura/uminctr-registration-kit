@@ -1,10 +1,21 @@
 # uminctr-registration-kit
 
-UMIN登録用のWord原稿を、UMIN-CTRの各フォームへ転記・照合・保存するCodexスキルです。項目の対応表とブラウザ操作の補助コードを備え、文字制限、日英の欄、番号・改行を確認します。
+研究計画書から日英の登録原稿を作成し、確認・修正したWordをUMIN-CTRに転記するためのツールです。各スキルは明示指定で個別に起動します。
 
-[`$fill-umin-registration-draft`](skills/fill-umin-registration-draft/SKILL.md) の明示指定で起動します。最終確認画面への遷移、正式登録・公開は行いません。
+## 研究計画書から原稿を作る
 
-## スキルの使い方
+[原稿作成スキル](skills/create-umin-registration-draft/SKILL.md) は、同じリポジトリの転記スキルの定義と検査処理を使います。リポジトリをローカルで開き、Python 3.9以上、python-docx、Node.js 22.12以上を用意してください。未記入の `templates/UMIN-CTR_Prep.docx` を優先します。手元にない場合は同梱の .doc をWordで .docx として保存できます。
+
+```text
+$create-umin-registration-draft
+「/path/to/研究計画書.docx」から登録用のWordと、出典・確認事項をまとめた別紙を作成してください。
+```
+
+不明点や矛盾は別紙で確認し、Wordを修正・確定してください。原稿作成だけではUMINにアクセスしません。
+
+## 確定したWordを転記する
+
+[転記スキル](skills/fill-umin-registration-draft/SKILL.md) は確定したWordを原本として各フォームに入力・照合・保存します。再翻訳や計画書からの上書きは行いません。フォーム一覧の「入力内容確認」の前で止めます。
 
 Codexにスキルを配置したうえで、ブラウザで対象のUMINフォームを開き、Word原稿のパスと対象画面を指定します。
 

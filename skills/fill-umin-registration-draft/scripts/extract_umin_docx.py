@@ -32,7 +32,7 @@ def hidden_run(element):
 
 
 def final_text(element):
-    if element.tag in OMIT or hidden_run(element):
+    if element.tag in OMIT or element.tag == W + "pPr" or hidden_run(element):
         return ""
     if element.tag == W + "t":
         return element.text or ""

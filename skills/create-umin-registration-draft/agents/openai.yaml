@@ -1,0 +1,6 @@
+interface:
+  display_name: "UMIN登録原稿の作成"
+  short_description: "研究計画書から日英の登録用Wordと出典・確認事項を作成する"
+  default_prompt: "$create-umin-registration-draft で指定の研究計画書から日英の登録原稿と確認事項を作成してください。"
+policy:
+  allow_implicit_invocation: false

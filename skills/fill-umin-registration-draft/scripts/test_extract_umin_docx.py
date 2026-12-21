@@ -25,6 +25,11 @@ class ExtractionTests(unittest.TestCase):
                     z.writestr('word/numbering.xml', f'<w:numbering xmlns:w="{NS["w"]}">{numbering}</w:numbering>')
             return extract(source)
 
+    def test_tab_stops_are_not_content(self):
+        body = ('<w:p><w:pPr><w:tabs><w:tab w:val="clear" w:pos="916"/></w:tabs></w:pPr>'
+                '<w:r><w:t>A</w:t><w:tab/><w:t>B</w:t></w:r></w:p>')
+        self.assertEqual(self.run_source(body)['blocks'][0]['text'], 'A\tB')
+
     def test_auto_numbering_and_literal_numbers(self):
         definitions = ''.join(f'<w:abstractNum w:abstractNumId="{i}"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="{i}"><w:abstractNumId w:val="{i}"/></w:num>' for i in (3, 4))
         body = ''.join(p(f'include-{i}', 3) for i in range(7))
