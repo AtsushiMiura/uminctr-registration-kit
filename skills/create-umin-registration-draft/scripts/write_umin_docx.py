@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from local_profile import DEFAULT_PROFILE, annotate, check_template, load_profile, profile_entries
+
 from docx import Document
 from docx.table import _Cell
 
@@ -85,12 +87,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("template", "entries", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--profile", type=Path, nargs="?", const=DEFAULT_PROFILE)
+    parser.add_argument("--inquiry")
+    parser.add_argument("--sender")
     args = parser.parse_args()
+    if (args.inquiry or args.sender) and not args.profile:
+        parser.error("Name selection requires --profile")
     document = Document(args.template)
     entries = json.loads(args.entries.read_text(encoding="utf-8"))
+    checked = entries
+    if args.profile:
+        profile = load_profile(args.profile)
+        check_template(profile, args.template)
+        entries = profile_entries(profile, entries, args.inquiry, args.sender)
+        annotate(document, profile, entries)
+        checked = [e for e in entries if e.get("field") not in profile["options"]]
     fill(document, entries)
     subprocess.run(["node", Path(__file__).with_name("check.mjs")],
-                   input=json.dumps(entries), text=True, check=True)
+                   input=json.dumps(checked), text=True, check=True)
     with args.output.open("xb") as stream:
         document.save(stream)
 
